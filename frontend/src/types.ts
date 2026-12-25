@@ -1,0 +1,154 @@
+export type ItemKind = "follow_up" | "share_update" | "question" | "doc_check";
+export type ItemStatus = "open" | "resolved" | "deferred";
+
+export interface HealthResponse {
+  status: string;
+  db_schema_version?: number;
+  ffmpeg_available?: boolean;
+  ffprobe_available?: boolean;
+  api_key_configured?: boolean;
+  tts_provider?: string;
+  tts_model_label?: string;
+}
+
+export interface FamilyProfile {
+  id: string;
+  display_name: string;
+  relationship: string;
+  language_code: string;
+  tone_pref: string;
+  preferred_speaker: string;
+  last_call_at: string | null;
+  open_item_count?: number;
+  is_sample?: boolean | number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface SpeakerOption {
+  id: string;
+  label: string;
+  style?: string;
+}
+
+export interface SpeakersResponse {
+  speakers: (string | SpeakerOption)[];
+  tts_provider: string;
+  model_label: string;
+}
+
+export interface VoiceNote {
+  id: string;
+  profile_id: string;
+  input_kind: "audio" | "text";
+  duration_sec: number | null;
+  transcript_raw: string;
+  stt_model: string | null;
+  stt_mode: string | null;
+  language_detected: string | null;
+  moments: string[];
+  created_at: string;
+}
+
+export interface VoiceNoteCreateResponse {
+  voice_note: VoiceNote;
+  open_items: OpenItem[];
+}
+
+export interface OpenItem {
+  id: string;
+  profile_id: string;
+  title_en: string;
+  title_te: string | null;
+  item_kind: ItemKind;
+  status: ItemStatus;
+  source_type: string;
+  source_id: string | null;
+  resolved_by_debrief: string | null;
+  due_hint: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+export interface CallCardOpener {
+  en: string;
+  te: string;
+  open_item_id?: string | null;
+}
+
+export interface CallCard {
+  id: string;
+  profile_id: string;
+  title: string;
+  openers: CallCardOpener[];
+  script_en: string;
+  script_te: string;
+  translation_model: string | null;
+  tts_model: string | null;
+  tts_speaker: string | null;
+  audio_url: string | null;
+  tts_audio_mime: string | null;
+  tts_char_count: number | null;
+  included_item_ids: string[];
+  created_at: string;
+}
+
+export interface ReadAloudResponse {
+  call_card: CallCard;
+  audio_url: string;
+  cache_hit: boolean;
+  model_label: string;
+  speaker?: string;
+  estimated_inr: number | null;
+  latency_ms: number | null;
+  warnings: string[];
+}
+
+export interface Debrief {
+  id: string;
+  profile_id: string;
+  summary_en: string;
+  summary_te: string | null;
+  resolved_item_ids: string[];
+  created_item_ids: string[];
+  raw_input: string;
+  input_kind: "audio" | "text";
+  created_at: string;
+}
+
+export interface DebriefCreateResponse {
+  debrief: Debrief;
+  resolved_item_ids: string[];
+  created_items: OpenItem[];
+}
+
+export interface TelemetryPillarBreakdown {
+  product_pillar: string;
+  calls: number;
+  cache_hits: number;
+  estimated_inr: number;
+  model_ids?: string[];
+}
+
+export interface TelemetryEvent {
+  id: string;
+  layer: number;
+  product_pillar: string;
+  model_id: string;
+  operation: string;
+  units?: Record<string, unknown>;
+  estimated_inr: number | null;
+  latency_ms: number | null;
+  cache_hit: boolean | number;
+  status: "ok" | "error";
+  error_code?: string | null;
+  created_at: string;
+}
+
+export interface TelemetrySummary {
+  total_inr: number;
+  budget_inr: number;
+  remaining_inr: number;
+  by_pillar: TelemetryPillarBreakdown[];
+  recent_events: TelemetryEvent[];
+}

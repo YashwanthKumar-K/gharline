@@ -1,0 +1,224 @@
+"""SQLite WAL connection helper and additive schema migrations for GharLine."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterator
+
+from backend.config import REPO_ROOT, get_settings
+
+DEFAULT_PROFILE_ID = "00000000-0000-4000-8000-000000000001"
+CURRENT_SCHEMA_VERSION = 1
+
+
+def utc_now_iso() -> str:
+    """Return current UTC timestamp in ISO-8601 format."""
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def resolve_db_path(db_path: Path | str | None = None) -> Path:
+    """Resolve configured SQLite path relative to the repository root."""
+    raw = Path(db_path) if db_path is not None else get_settings(require_api_key=False).db_path
+    if not raw.is_absolute():
+        return REPO_ROOT / raw
+    return raw
+
+
+def connect_db(db_path: Path | str | None = None) -> sqlite3.Connection:
+    """Open a SQLite connection configured with WAL, foreign keys, and busy timeout."""
+    resolved = resolve_db_path(db_path)
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(resolved), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA busy_timeout = 5000;")
+    return conn
+
+
+_V1_DDL = """
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version     INTEGER PRIMARY KEY,
+    applied_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS family_profiles (
+    id                    TEXT PRIMARY KEY,
+    display_name          TEXT NOT NULL,
+    relationship          TEXT NOT NULL DEFAULT '',
+    language_code         TEXT NOT NULL DEFAULT 'te-IN',
+    tone_pref             TEXT NOT NULL DEFAULT 'warm_respectful',
+    preferred_speaker     TEXT NOT NULL DEFAULT 'kavitha_te_conversation',
+    memory_snippets_json  TEXT NOT NULL DEFAULT '[]',
+    last_call_at          TEXT,
+    is_sample             INTEGER NOT NULL DEFAULT 0,
+    created_at            TEXT NOT NULL,
+    updated_at            TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS voice_notes (
+    id                TEXT PRIMARY KEY,
+    profile_id        TEXT NOT NULL REFERENCES family_profiles(id) ON DELETE CASCADE,
+    input_kind        TEXT NOT NULL CHECK (input_kind IN ('audio', 'text')),
+    audio_path        TEXT,
+    duration_sec      REAL,
+    transcript_raw    TEXT NOT NULL,
+    stt_model         TEXT,
+    stt_mode          TEXT,
+    language_detected TEXT,
+    moments_json      TEXT NOT NULL DEFAULT '[]',
+    is_sample         INTEGER NOT NULL DEFAULT 0,
+    created_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_voice_notes_profile
+    ON voice_notes(profile_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS open_items (
+    id                  TEXT PRIMARY KEY,
+    profile_id          TEXT NOT NULL REFERENCES family_profiles(id) ON DELETE CASCADE,
+    title_en            TEXT NOT NULL,
+    title_te            TEXT,
+    item_kind           TEXT NOT NULL CHECK (item_kind IN ('follow_up', 'share_update', 'question', 'doc_check')),
+    status              TEXT NOT NULL CHECK (status IN ('open', 'resolved', 'deferred')) DEFAULT 'open',
+    source_type         TEXT NOT NULL CHECK (source_type IN ('voice_note', 'debrief', 'call_recording', 'document', 'manual')),
+    source_id           TEXT,
+    resolved_by_debrief TEXT,
+    due_hint            TEXT,
+    created_at          TEXT NOT NULL,
+    resolved_at         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_open_items_profile_status
+    ON open_items(profile_id, status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS call_cards (
+    id                     TEXT PRIMARY KEY,
+    profile_id             TEXT NOT NULL REFERENCES family_profiles(id) ON DELETE CASCADE,
+    title                  TEXT NOT NULL,
+    openers_json           TEXT NOT NULL,
+    script_en              TEXT NOT NULL,
+    script_te              TEXT NOT NULL,
+    translation_model      TEXT,
+    tts_model              TEXT,
+    tts_speaker            TEXT,
+    tts_audio_path         TEXT,
+    tts_audio_mime         TEXT,
+    tts_char_count         INTEGER,
+    included_item_ids_json TEXT NOT NULL DEFAULT '[]',
+    created_at             TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_call_cards_profile
+    ON call_cards(profile_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS debriefs (
+    id                      TEXT PRIMARY KEY,
+    profile_id              TEXT NOT NULL REFERENCES family_profiles(id) ON DELETE CASCADE,
+    call_card_id            TEXT REFERENCES call_cards(id) ON DELETE SET NULL,
+    input_kind              TEXT NOT NULL CHECK (input_kind IN ('text', 'audio')) DEFAULT 'text',
+    source                  TEXT NOT NULL CHECK (source IN ('manual_text', 'manual_voice', 'auto_diarized')) DEFAULT 'manual_text',
+    status                  TEXT NOT NULL CHECK (status IN ('draft', 'applied')) DEFAULT 'applied',
+    raw_input               TEXT NOT NULL,
+    summary_en              TEXT NOT NULL,
+    summary_te              TEXT,
+    resolved_item_ids_json  TEXT NOT NULL DEFAULT '[]',
+    created_item_ids_json   TEXT NOT NULL DEFAULT '[]',
+    new_items_json          TEXT NOT NULL DEFAULT '[]',
+    new_memories_json       TEXT NOT NULL DEFAULT '[]',
+    created_at              TEXT NOT NULL,
+    applied_at              TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_debriefs_profile
+    ON debriefs(profile_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS telemetry_events (
+    id              TEXT PRIMARY KEY,
+    layer           INTEGER NOT NULL CHECK (layer BETWEEN 1 AND 5),
+    product_pillar  TEXT NOT NULL,
+    model_id        TEXT NOT NULL,
+    operation       TEXT NOT NULL,
+    units_json      TEXT NOT NULL,
+    estimated_inr   REAL,
+    latency_ms      INTEGER,
+    cache_hit       INTEGER NOT NULL DEFAULT 0,
+    status          TEXT NOT NULL CHECK (status IN ('ok', 'error')) DEFAULT 'ok',
+    error_code      TEXT,
+    created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_telemetry_created
+    ON telemetry_events(created_at DESC);
+"""
+
+
+def _apply_v1(conn: sqlite3.Connection) -> None:
+    conn.executescript(_V1_DDL)
+    now = utc_now_iso()
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+        (1, now),
+    )
+
+
+def _seed_default_profile(conn: sqlite3.Connection) -> None:
+    row = conn.execute("SELECT id FROM family_profiles LIMIT 1").fetchone()
+    if row is not None:
+        return
+    now = utc_now_iso()
+    conn.execute(
+        """
+        INSERT INTO family_profiles (
+            id, display_name, relationship, language_code, tone_pref,
+            preferred_speaker, memory_snippets_json, last_call_at,
+            is_sample, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            DEFAULT_PROFILE_ID,
+            "Amma",
+            "Mother",
+            "te-IN",
+            "warm_respectful",
+            "kavitha_te_conversation",
+            json.dumps([]),
+            None,
+            1,
+            now,
+            now,
+        ),
+    )
+
+
+def get_schema_version(conn: sqlite3.Connection) -> int:
+    """Return the highest applied schema version, or 0 if uninitialized."""
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
+    ).fetchone()
+    if exists is None:
+        return 0
+    row = conn.execute("SELECT MAX(version) AS v FROM schema_migrations").fetchone()
+    return int(row["v"]) if row and row["v"] is not None else 0
+
+
+def init_db(db_path: Path | str | None = None) -> int:
+    """Initialize SQLite database, run pending migrations idempotently, and seed Amma."""
+    conn = connect_db(db_path)
+    try:
+        version = get_schema_version(conn)
+        if version < 1:
+            _apply_v1(conn)
+            conn.commit()
+        _seed_default_profile(conn)
+        conn.commit()
+        return get_schema_version(conn)
+    finally:
+        conn.close()
+
+
+def get_db() -> Iterator[sqlite3.Connection]:
+    """FastAPI dependency yielding a configured SQLite connection."""
+    conn = connect_db()
+    try:
+        yield conn
+    finally:
+        conn.close()

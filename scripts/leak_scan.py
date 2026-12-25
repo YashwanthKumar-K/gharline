@@ -16,7 +16,7 @@ SECRET_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 BUILTIN_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("windows_user_path", re.compile(r"[Cc]:\\Users\\", re.IGNORECASE)),
+    ("windows_user_path", re.compile(r"[Cc]:[\\/]Users[\\/]", re.IGNORECASE)),
     ("posix_user_path", re.compile(r"/Users/")),
     ("gmail_address", re.compile(r"@gmail\.com", re.IGNORECASE)),
     ("sarvam_email", re.compile(r"@sarvam\.ai", re.IGNORECASE)),
