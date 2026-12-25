@@ -83,7 +83,7 @@ export function TelemetryPill({
           setOpen(next);
           if (next) onRefresh();
         }}
-        className={`pb-spend-corner telemetry-trigger${placement === "sidebar-up" ? " telemetry-trigger-sidebar" : ""}`}
+        className="pb-spend-corner"
       >
         <span className="telemetry-trigger-label">Spend</span>
         <span className="mono-data telemetry-trigger-value">
@@ -109,7 +109,7 @@ export function TelemetryPill({
                 disabled={loading}
               >
                 <RefreshCw
-                  size={16}
+                  size={18}
                   strokeWidth={2}
                   aria-hidden="true"
                   className={loading ? "spinner" : undefined}

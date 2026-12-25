@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Bookmark,
@@ -11,7 +11,6 @@ import {
   Mic,
   Plus,
   RefreshCw,
-  Users,
   Volume2,
   X,
 } from "lucide-react";
@@ -41,6 +40,7 @@ import {
   MonogramAvatar,
   SegmentedControl,
 } from "../components/Controls";
+import { KolamMotif } from "../components/KolamMotif";
 import { VoiceRecorder } from "../components/VoiceRecorder";
 import type {
   CallCard,
@@ -114,7 +114,7 @@ function formatLanguageHint(
 
 function ListSkeleton({ rows = 3 }: { rows?: number }) {
   return (
-    <div className="stack-3" aria-busy="true" aria-label="Loading items">
+    <div className="stack-4" aria-busy="true" aria-label="Loading items">
       {Array.from({ length: rows }).map((_, idx) => (
         <div
           key={idx}
@@ -137,7 +137,7 @@ export function HomeView({
   speakersLoading,
   ttsModelLabel,
   onSelectProfile,
-  onOpenFamily,
+  onOpenFamily: _onOpenFamily,
   onDataChanged,
   onLastCallUpdated,
 }: HomeViewProps) {
@@ -707,6 +707,38 @@ export function HomeView({
     }
   };
 
+  const [isRecordingNote, setIsRecordingNote] = useState(false);
+  const [bannerBaseMode, setBannerBaseMode] = useState<
+    "load" | "switch" | "static"
+  >("load");
+  const [bannerSwitchSeq, setBannerSwitchSeq] = useState(0);
+  const prevProfileIdRef = useRef(profile.id);
+  const micLevelRef = useRef<number>(0);
+
+  // Track member switches for banner kolam redraw & reset recording state
+  useEffect(() => {
+    if (prevProfileIdRef.current !== profile.id) {
+      prevProfileIdRef.current = profile.id;
+      micLevelRef.current = 0;
+      setIsRecordingNote(false);
+      setBannerSwitchSeq((prev) => prev + 1);
+      setBannerBaseMode("switch");
+    }
+  }, [profile.id]);
+
+  const handleRecordingChange = useCallback((recording: boolean) => {
+    setIsRecordingNote(recording);
+    if (recording) {
+      setBannerBaseMode("static");
+    } else {
+      micLevelRef.current = 0;
+    }
+  }, []);
+
+  const handleMicLevel = useCallback((level: number) => {
+    micLevelRef.current = level;
+  }, []);
+
   const memoryCount = profile.memory_count ?? profile.memory_snippets.length;
   const isFallbackSpeaker = Boolean(selectedSpeakerInfo?.isFallback);
   const activeProfileIndex = Math.max(
@@ -714,128 +746,142 @@ export function HomeView({
     profiles.findIndex((person) => person.id === profile.id)
   );
   const activeSwatchIdx = getMemberSwatchIndex(activeProfileIndex);
+  const bannerKolamMode = isRecordingNote ? "recording" : bannerBaseMode;
+  const bannerDrawKey = `${profile.id}-${bannerSwitchSeq}`;
 
   return (
     <div className="stack-6">
-      {/* Compact member switcher strip */}
-      <nav aria-label="Switch active family member" className="profile-strip-bar">
-        <div className="profile-strip-scroll">
-          {profiles.map((person, index) => {
-            const active = person.id === profile.id;
-            const swatchIdx = getMemberSwatchIndex(index);
-            const meta = langMap.get(person.language_code);
-            const tag =
-              meta?.native_name ?? person.native_name ?? meta?.name ?? person.language_code;
-            const personHtmlLang = toHtmlLang(person.language_code);
-
-            return (
-              <button
-                key={person.id}
-                type="button"
-                className={`pb-profile-tab member-swatch-${swatchIdx}`}
-                aria-pressed={active}
-                data-active={active ? "true" : undefined}
-                onClick={() => onSelectProfile(person.id)}
-              >
-                <MonogramAvatar
-                  name={person.display_name}
-                  seed={person.id}
-                  size="sm"
-                  colorIndex={swatchIdx}
-                />
-                <span>{person.display_name}</span>
-                <span
-                  lang={personHtmlLang !== "en" ? personHtmlLang : undefined}
-                  className="pb-profile-tab-lang"
-                >
-                  {tag}
-                </span>
-                {active ? (
-                  <Check size={16} strokeWidth={2.5} aria-hidden="true" />
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-
-        <button
-          type="button"
-          className="m3-btn pb-btn-white"
-          onClick={onOpenFamily}
-        >
-          <Users size={18} strokeWidth={2} aria-hidden="true" />
-          <span>Family</span>
-        </button>
-      </nav>
-
-      {/* Full-width Painted-Sign Person Name Banner */}
+      {/* Full-width Painted-Sign Person Banner (member switcher on right ONLY if >1 member) */}
       <section
         aria-labelledby="home-heading"
         className={`pb-person-banner member-swatch-${activeSwatchIdx}`}
       >
         <div
-          className="row-between"
-          style={{ flexWrap: "wrap", gap: "var(--space-4)", alignItems: "center" }}
+          className="pb-person-banner-left"
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            gap: "var(--space-4)",
+            minWidth: 0,
+            flex: "0 1 auto",
+          }}
         >
-          <div
+          <MonogramAvatar
+            name={profile.display_name}
+            seed={profile.id}
+            size="lg"
+            colorIndex={activeSwatchIdx}
+          />
+
+          <div style={{ minWidth: 0, flex: "1 1 12rem" }}>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "baseline",
+                columnGap: "var(--space-4)",
+                rowGap: "var(--space-2)",
+                minWidth: 0,
+              }}
+            >
+              <h1 id="home-heading" className="pb-person-sign m0">
+                {profile.display_name}
+              </h1>
+              {isIndic && nativeName ? (
+                <span lang={htmlLang} className="pb-person-native">
+                  {nativeName}
+                </span>
+              ) : null}
+            </div>
+
+            <div className="pb-person-meta">
+              {profile.relationship ? <span>{profile.relationship}</span> : null}
+              <span>{langName} call desk</span>
+              <span>
+                {profile.last_call_at
+                  ? `Last call ${formatDateTime(profile.last_call_at)}`
+                  : "No call logged yet"}
+              </span>
+              {memoryCount > 0 ? (
+                <span
+                  className="tabular-nums"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "var(--space-2)",
+                  }}
+                >
+                  <Bookmark size={16} strokeWidth={2} aria-hidden="true" />
+                  <span>
+                    {memoryCount} {memoryCount === 1 ? "memory" : "memories"}
+                  </span>
+                </span>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        <div className="pb-kolam-banner-slot" aria-hidden="true">
+          <KolamMotif
+            variant="banner"
+            mode={bannerKolamMode}
+            drawKey={bannerDrawKey}
+            micLevelRef={micLevelRef}
+            className="pb-kolam-banner-svg"
+          />
+        </div>
+
+        {profiles.length > 1 ? (
+          <nav
+            aria-label="Switch active family member"
+            className="pb-member-switcher"
             style={{
               display: "flex",
               flexWrap: "wrap",
               alignItems: "center",
-              gap: "var(--space-5)",
-              minWidth: 0,
-              flex: "1 1 18rem",
+              gap: "var(--space-2)",
+              flexShrink: 0,
             }}
           >
-            <MonogramAvatar
-              name={profile.display_name}
-              seed={profile.id}
-              size="lg"
-              colorIndex={activeSwatchIdx}
-            />
+            {profiles.map((person, index) => {
+              const active = person.id === profile.id;
+              const swatchIdx = getMemberSwatchIndex(index);
+              const meta = langMap.get(person.language_code);
+              const tag =
+                meta?.native_name ?? person.native_name ?? meta?.name ?? person.language_code;
+              const personHtmlLang = toHtmlLang(person.language_code);
 
-            <div style={{ minWidth: 0, flex: "1 1 12rem" }}>
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "baseline",
-                  columnGap: "var(--space-4)",
-                  rowGap: "var(--space-1)",
-                  minWidth: 0,
-                }}
-              >
-                <h1 id="home-heading" className="pb-person-sign m0">
-                  {profile.display_name}
-                </h1>
-                {isIndic && nativeName ? (
-                  <span lang={htmlLang} className="pb-person-native">
-                    {nativeName}
+              return (
+                <button
+                  key={person.id}
+                  type="button"
+                  className={`pb-profile-tab member-swatch-${swatchIdx}`}
+                  aria-pressed={active}
+                  data-active={active ? "true" : undefined}
+                  onClick={() => onSelectProfile(person.id)}
+                >
+                  <MonogramAvatar
+                    name={person.display_name}
+                    seed={person.id}
+                    size="sm"
+                    colorIndex={swatchIdx}
+                  />
+                  <span>{person.display_name}</span>
+                  <span
+                    lang={personHtmlLang !== "en" ? personHtmlLang : undefined}
+                    className="pb-profile-tab-lang"
+                  >
+                    {tag}
                   </span>
-                ) : null}
-              </div>
-
-              <div className="pb-person-meta">
-                {profile.relationship ? <span>{profile.relationship}</span> : null}
-                <span>{langName} call desk</span>
-                <span>
-                  {profile.last_call_at
-                    ? `Last call ${formatDateTime(profile.last_call_at)}`
-                    : "No call logged yet"}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {memoryCount > 0 ? (
-            <span className="pb-memory-stamp tabular-nums">
-              <Bookmark size={18} strokeWidth={2} aria-hidden="true" />
-              <span>
-                {memoryCount} {memoryCount === 1 ? "memory" : "memories"}
-              </span>
-            </span>
-          ) : null}
-        </div>
+                  {active ? (
+                    <Check size={16} strokeWidth={2.5} aria-hidden="true" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+        ) : null}
       </section>
 
       {loadError ? (
@@ -850,11 +896,15 @@ export function HomeView({
         <div className="stack-6" style={{ minWidth: 0 }}>
           {/* Capture Note Block */}
           <section id="section-notes" aria-labelledby="capture-heading" className="pb-capture-block stack-4">
-            <div className="stack-1">
-              <h2 id="capture-heading" className="type-title-large m0">
+            <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
+              <h2
+                id="capture-heading"
+                className="m0"
+                style={{ fontSize: "1.5rem", fontWeight: 700, lineHeight: 1.25 }}
+              >
                 Capture a note
               </h2>
-              <p className="type-body-large m0 muted prose-measure">
+              <p className="m0 muted prose-measure" style={{ fontSize: "0.875rem", lineHeight: 1.45 }}>
                 Record a clip or type a line in {languageHint} to pull out open items.
               </p>
             </div>
@@ -868,29 +918,50 @@ export function HomeView({
               busyLabel="Transcribing note…"
               maxSeconds={30}
               onAudioReady={handleAudioNoteReady}
+              onRecordingChange={handleRecordingChange}
+              onMicLevel={handleMicLevel}
             />
 
-            <form onSubmit={handleSaveTextNote} className="stack-3">
-              <label htmlFor={noteInputId} className="type-label-large">
+            <form
+              onSubmit={handleSaveTextNote}
+              style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}
+            >
+              <label
+                htmlFor={noteInputId}
+                style={{ fontSize: "0.875rem", fontWeight: 700, lineHeight: 1.35 }}
+              >
                 Or type a note
               </label>
-              <textarea
-                id={noteInputId}
-                className="m3-input m3-textarea"
-                lang={detectIndicLang(noteText, htmlLang)}
-                placeholder="Example: Doctor appointment shifted to Monday morning, ask about BP tablets."
-                value={noteText}
-                onChange={(e) => setNoteText(e.target.value)}
-                disabled={noteBusy}
-                rows={3}
-                style={{ resize: "none", fontSize: "1rem" }}
-              />
-              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "flex-end",
+                  gap: "var(--space-4)",
+                }}
+              >
+                <textarea
+                  id={noteInputId}
+                  className="m3-input m3-textarea"
+                  lang={detectIndicLang(noteText, htmlLang)}
+                  placeholder="Example: Doctor appointment shifted to Monday morning, ask about BP tablets."
+                  value={noteText}
+                  onChange={(e) => setNoteText(e.target.value)}
+                  disabled={noteBusy}
+                  rows={2}
+                  style={{
+                    resize: "none",
+                    fontSize: "1rem",
+                    flex: "1 1 16rem",
+                    minHeight: "5rem",
+                  }}
+                />
                 <button
                   type="submit"
-                  className="m3-btn pb-btn-green pb-btn-shadow"
+                  className="pb-btn pb-btn-green pb-btn-shadow"
                   disabled={noteBusy || !noteText.trim()}
                   aria-busy={noteBusy}
+                  style={{ flexShrink: 0 }}
                 >
                   {noteBusy ? (
                     <>
@@ -916,8 +987,12 @@ export function HomeView({
           {/* Open Items Block with Vermilion Header Bar */}
           <section id="section-items" aria-labelledby="items-heading" className="pb-open-block">
             <div className="pb-open-header">
-              <div className="row-wrap" style={{ alignItems: "center", gap: "var(--space-3)" }}>
-                <h2 id="items-heading" className="type-title-large m0">
+              <div className="row-wrap" style={{ alignItems: "center", gap: "var(--space-4)" }}>
+                <h2
+                  id="items-heading"
+                  className="m0"
+                  style={{ fontSize: "1.5rem", fontWeight: 700, lineHeight: 1.25 }}
+                >
                   Open items
                 </h2>
                 <span className="pb-open-count tabular-nums">
@@ -927,7 +1002,7 @@ export function HomeView({
 
               <button
                 type="button"
-                className="m3-btn pb-btn-white"
+                className="pb-btn pb-btn-white pb-btn-shadow"
                 onClick={() => setShowAddItem((prev) => !prev)}
                 aria-expanded={showAddItem}
               >
@@ -1015,10 +1090,10 @@ export function HomeView({
                     </div>
                   </div>
 
-                  <div className="row-wrap" style={{ gap: "var(--space-3)" }}>
+                  <div className="row-wrap" style={{ gap: "var(--space-4)" }}>
                     <button
                       type="submit"
-                      className="m3-btn pb-btn-green pb-btn-shadow"
+                      className="pb-btn pb-btn-green pb-btn-shadow"
                       disabled={addingItem}
                       aria-busy={addingItem}
                     >
@@ -1026,7 +1101,7 @@ export function HomeView({
                     </button>
                     <button
                       type="button"
-                      className="m3-btn pb-btn-white"
+                      className="pb-btn pb-btn-white pb-btn-shadow"
                       onClick={() => setShowAddItem(false)}
                     >
                       Cancel
@@ -1069,7 +1144,7 @@ export function HomeView({
                         style={{
                           display: "flex",
                           alignItems: "flex-start",
-                          gap: "var(--space-3)",
+                          gap: "var(--space-4)",
                         }}
                       >
                         <button
@@ -1109,7 +1184,7 @@ export function HomeView({
                             <p
                               lang={isIndic ? htmlLang : undefined}
                               className="type-body-large m0 muted"
-                              style={{ marginTop: "var(--space-1)" }}
+                              style={{ marginTop: "var(--space-2)" }}
                             >
                               {item.title_local}
                             </p>
@@ -1120,21 +1195,24 @@ export function HomeView({
                           >
                             <span
                               className={`pb-status-stamp pb-status-${item.status}`}
+                              style={{ fontSize: "0.875rem" }}
                             >
                               {ITEM_STATUS_LABELS[item.status]}
                             </span>
-                            <span className="type-body-medium muted">
+                            <span className="muted" style={{ fontSize: "0.875rem" }}>
                               {ITEM_KIND_LABELS[item.item_kind] ?? item.item_kind}
                             </span>
                             {item.due_hint ? (
-                              <span className="type-body-medium muted">{item.due_hint}</span>
+                              <span className="muted" style={{ fontSize: "0.875rem" }}>
+                                {item.due_hint}
+                              </span>
                             ) : null}
                           </div>
                         </div>
 
                         <button
                           type="button"
-                          className="m3-btn pb-btn-white"
+                          className="pb-btn pb-btn-white pb-btn-shadow"
                           disabled={isPending}
                           onClick={() =>
                             handleUpdateItemStatus(
@@ -1155,7 +1233,11 @@ export function HomeView({
 
           {/* Recent Moments Block */}
           <section aria-labelledby="moments-heading" className="pb-moments-block stack-4">
-            <h2 id="moments-heading" className="type-title-large m0 pb-section-rule">
+            <h2
+              id="moments-heading"
+              className="m0 pb-section-rule"
+              style={{ fontSize: "1.5rem", fontWeight: 700, lineHeight: 1.25 }}
+            >
               Recent moments
             </h2>
 
@@ -1180,7 +1262,7 @@ export function HomeView({
                       style={{
                         display: "flex",
                         alignItems: "flex-start",
-                        gap: "var(--space-3)",
+                        gap: "var(--space-4)",
                       }}
                     >
                       <span className="pb-moment-icon" aria-hidden="true">
@@ -1196,11 +1278,14 @@ export function HomeView({
                           <span className="type-label-large">
                             {note.input_kind === "audio" ? "Voice note" : "Text note"}
                           </span>
-                          <span className="type-body-medium muted">
+                          <span className="muted" style={{ fontSize: "0.875rem" }}>
                             {formatDateTime(note.created_at)}
                           </span>
                           {note.stt_model ? (
-                            <span className="mono-data status-badge">
+                            <span
+                              className="mono-data status-badge"
+                              style={{ fontSize: "0.875rem" }}
+                            >
                               {note.stt_model}
                             </span>
                           ) : null}
@@ -1220,6 +1305,7 @@ export function HomeView({
                                 key={`${note.id}-m-${idx}`}
                                 className="moment-tag"
                                 lang={detectIndicLang(moment, htmlLang)}
+                                style={{ fontSize: "0.875rem" }}
                               >
                                 {moment}
                               </span>
@@ -1238,16 +1324,20 @@ export function HomeView({
         {/* Right sticky column (40%): Solid Cobalt Call Card */}
         <aside
           id="section-call-card"
-          className="pb-call-card pb-sticky-card stack-5"
+          className="pb-call-card pb-sticky-card stack-6"
           aria-labelledby="call-card-heading"
         >
-          <div className="row-between" style={{ flexWrap: "wrap", gap: "var(--space-3)" }}>
-            <h2 id="call-card-heading" className="type-title-large m0">
+          <div className="row-between" style={{ flexWrap: "wrap", gap: "var(--space-4)" }}>
+            <h2
+              id="call-card-heading"
+              className="m0"
+              style={{ fontSize: "1.5rem", fontWeight: 700, lineHeight: 1.25 }}
+            >
               {langName} call card
             </h2>
             <button
               type="button"
-              className="m3-btn pb-btn-marigold pb-btn-shadow"
+              className="pb-btn pb-btn-marigold pb-btn-shadow"
               onClick={handleGenerateCallCard}
               disabled={generatingCard || loadingData}
               aria-busy={generatingCard}
@@ -1281,14 +1371,17 @@ export function HomeView({
               <div className="skeleton-block pb-call-skeleton" style={{ height: "7rem" }} />
             </div>
           ) : !callCard ? (
-            <p className="type-body-large m0" style={{ lineHeight: 1.55 }}>
+            <p className="type-body-large m0">
               Generate a {langName} call card from {profile.display_name}&apos;s open items and recent moments, then read it aloud before calling.
             </p>
           ) : (
-            <div className="stack-5">
+            <div className="stack-6">
               {callCard.openers.length > 0 ? (
                 <div className="stack-2">
-                  <h3 className="type-title-medium m0 pb-call-rule" style={{ paddingBottom: "var(--space-2)" }}>
+                  <h3
+                    className="type-title-medium m0 pb-call-rule"
+                    style={{ paddingBottom: "var(--space-2)" }}
+                  >
                     Conversation openers
                   </h3>
                   <div>
@@ -1332,14 +1425,14 @@ export function HomeView({
                   style={{ fontSize: "1rem" }}
                 />
                 {scriptDirty ? (
-                  <div className="stack-3">
-                    <p className="type-body-medium m0">
+                  <div className="stack-4">
+                    <p className="m0" style={{ fontSize: "0.875rem", lineHeight: 1.45 }}>
                       Saving edits clears previous audio so playback matches your updated script.
                     </p>
-                    <div className="row-wrap" style={{ gap: "var(--space-3)" }}>
+                    <div className="row-wrap" style={{ gap: "var(--space-4)" }}>
                       <button
                         type="button"
-                        className="m3-btn pb-btn-marigold pb-btn-shadow"
+                        className="pb-btn pb-btn-marigold pb-btn-shadow"
                         onClick={handleSaveScript}
                         disabled={savingScript}
                         aria-busy={savingScript}
@@ -1348,7 +1441,7 @@ export function HomeView({
                       </button>
                       <button
                         type="button"
-                        className="m3-btn pb-btn-white"
+                        className="pb-btn pb-btn-white pb-btn-shadow"
                         onClick={() => setScriptDraft(callCard.script_local)}
                         disabled={savingScript}
                       >
@@ -1360,7 +1453,7 @@ export function HomeView({
               </div>
 
               {/* Voice selector + Read card aloud */}
-              <div className="stack-3 pb-call-rule-top">
+              <div className="stack-4 pb-call-rule-top">
                 <div className="stack-2">
                   <label htmlFor={speakerSelectId} className="type-label-large">
                     {langName} voice
@@ -1394,10 +1487,10 @@ export function HomeView({
                   ) : null}
                 </div>
 
-                <div className="row-between" style={{ flexWrap: "wrap", gap: "var(--space-3)" }}>
+                <div className="row-between" style={{ flexWrap: "wrap", gap: "var(--space-4)" }}>
                   <button
                     type="button"
-                    className="m3-btn pb-btn-marigold pb-btn-shadow"
+                    className="pb-btn pb-btn-marigold pb-btn-shadow"
                     onClick={handleReadAloud}
                     disabled={readingAloud || savingScript || speakersLoading}
                     aria-busy={readingAloud}
@@ -1416,7 +1509,10 @@ export function HomeView({
                   </button>
 
                   {!audioUrl ? (
-                    <span className="mono-data pb-call-model-tag">
+                    <span
+                      className="mono-data pb-call-model-tag"
+                      style={{ fontSize: "0.875rem" }}
+                    >
                       {ttsModelLabel}
                     </span>
                   ) : null}
@@ -1445,15 +1541,19 @@ export function HomeView({
       {/* BAND 2: Full-width Post-Call Debrief Block with Green Header Strip */}
       <section id="section-debrief" aria-labelledby="debrief-heading" className="pb-debrief-block">
         <div className="pb-debrief-header">
-          <h2 id="debrief-heading" className="type-title-large m0">
+          <h2
+            id="debrief-heading"
+            className="m0"
+            style={{ fontSize: "1.5rem", fontWeight: 700, lineHeight: 1.25 }}
+          >
             Post-call debrief
           </h2>
-          <p className="type-body-large m0">
+          <p className="m0" style={{ fontSize: "0.875rem", lineHeight: 1.45 }}>
             After you call, record or type what came up to resolve items and queue next follow-ups.
           </p>
         </div>
 
-        <div className="pb-block-body stack-5">
+        <div className="pb-block-body stack-6">
           <div className="pb-debrief-grid">
             <div className="stack-4" style={{ minWidth: 0 }}>
               <VoiceRecorder
@@ -1467,7 +1567,7 @@ export function HomeView({
                 onAudioReady={handleAudioDebriefReady}
               />
 
-              <form onSubmit={handleSaveTextDebrief} className="stack-3">
+              <form onSubmit={handleSaveTextDebrief} className="stack-4">
                 <div className="stack-2">
                   <label htmlFor={debriefInputId} className="type-label-large">
                     Or type a debrief
@@ -1487,7 +1587,7 @@ export function HomeView({
 
                 <button
                   type="submit"
-                  className="m3-btn pb-btn-green pb-btn-shadow"
+                  className="pb-btn pb-btn-green pb-btn-shadow"
                   disabled={debriefBusy || !debriefText.trim()}
                   aria-busy={debriefBusy}
                   style={{ alignSelf: "flex-start" }}
@@ -1505,7 +1605,7 @@ export function HomeView({
               </div>
             </div>
 
-            <div className="stack-3" style={{ minWidth: 0 }}>
+            <div className="stack-4" style={{ minWidth: 0 }}>
               <h3 className="type-title-medium m0 pb-section-rule">
                 Recent debriefs
               </h3>
@@ -1523,8 +1623,8 @@ export function HomeView({
                       Boolean(entry.summary_local) &&
                       entry.summary_local?.trim() !== entry.summary_en.trim();
                     return (
-                      <li key={entry.id} className="hairline-row stack-1">
-                        <p className="type-body-medium m0 muted">
+                      <li key={entry.id} className="hairline-row stack-2">
+                        <p className="m0 muted" style={{ fontSize: "0.875rem" }}>
                           {formatDateTime(entry.created_at)}
                         </p>
                         <p className="type-body-large m0" style={{ fontWeight: 600 }}>
@@ -1538,7 +1638,7 @@ export function HomeView({
                             {entry.summary_local}
                           </p>
                         ) : null}
-                        <p className="type-body-medium tabular-nums m0 muted">
+                        <p className="tabular-nums m0 muted" style={{ fontSize: "0.875rem" }}>
                           Resolved {entry.resolved_item_ids.length}, added{" "}
                           {entry.created_item_ids.length}
                         </p>

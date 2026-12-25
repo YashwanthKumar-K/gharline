@@ -210,7 +210,7 @@ export function AudioBar({
       </div>
 
       <div className="row-wrap audio-meta-row">
-        <Volume2 size={16} strokeWidth={2} aria-hidden="true" />
+        <Volume2 size={18} strokeWidth={2} aria-hidden="true" />
         <span className="type-body-small audio-meta-speaker">
           {speakerLabel || (languageName ? `${languageName} voice` : "Spoken voice")}
         </span>

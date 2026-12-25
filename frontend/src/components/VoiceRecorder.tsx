@@ -12,6 +12,8 @@ interface VoiceRecorderProps {
   maxSeconds?: number;
   variant?: "hero" | "compact";
   onAudioReady: (blob: Blob, filename: string) => void;
+  onRecordingChange?: (recording: boolean) => void;
+  onMicLevel?: (level: number) => void;
 }
 
 const BAR_COUNT = 28;
@@ -85,6 +87,8 @@ export function VoiceRecorder({
   maxSeconds = 30,
   variant = "hero",
   onAudioReady,
+  onRecordingChange,
+  onMicLevel,
 }: VoiceRecorderProps) {
   const [recording, setRecording] = useState(false);
   const [hasAnalyser, setHasAnalyser] = useState(false);
@@ -108,6 +112,17 @@ export function VoiceRecorder({
   const meterRef = useRef<HTMLDivElement | null>(null);
   const meterFillRef = useRef<HTMLDivElement | null>(null);
   const mountedRef = useRef(true);
+  const onRecordingChangeRef = useRef(onRecordingChange);
+  onRecordingChangeRef.current = onRecordingChange;
+  const onMicLevelRef = useRef(onMicLevel);
+  onMicLevelRef.current = onMicLevel;
+  const lastReportedRecordingRef = useRef(false);
+
+  const reportRecording = useCallback((next: boolean) => {
+    if (lastReportedRecordingRef.current === next) return;
+    lastReportedRecordingRef.current = next;
+    onRecordingChangeRef.current?.(next);
+  }, []);
 
   const stopVisualLoops = useCallback(() => {
     if (rafRef.current !== null) {
@@ -158,6 +173,8 @@ export function VoiceRecorder({
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
+
+    onMicLevelRef.current?.(0);
   }, [stopVisualLoops]);
 
   useEffect(() => {
@@ -173,8 +190,9 @@ export function VoiceRecorder({
         mediaRecorderRef.current.stop();
       }
       cleanupStream();
+      reportRecording(false);
     };
-  }, [cleanupStream]);
+  }, [cleanupStream, reportRecording]);
 
   // Live microphone-reactive flat bar waveform (or 4 Hz RMS meter for reduced motion).
   useEffect(() => {
@@ -201,6 +219,8 @@ export function VoiceRecorder({
           sumSquares += sample * sample;
         }
         const rms = Math.sqrt(sumSquares / timeData.length);
+        const level = rms < 0.01 ? 0 : Math.min(1, rms * 3.2);
+        onMicLevelRef.current?.(level);
         const pct = Math.min(100, Math.round(rms * 300));
         fillEl.style.width = `${pct}%`;
         if (meterEl) {
@@ -227,6 +247,7 @@ export function VoiceRecorder({
     if (!ctx) return;
 
     const freqData = new Uint8Array(analyser.frequencyBinCount);
+    const timeData = new Uint8Array(analyser.fftSize);
     let lastWidth = 0;
     let lastHeight = 0;
     let lastDpr = 0;
@@ -257,17 +278,24 @@ export function VoiceRecorder({
         const styles = getComputedStyle(targetCanvas);
         const rootStyles = getComputedStyle(document.documentElement);
         const barColor =
-          rootStyles.getPropertyValue("--color-rani-text").trim() ||
-          rootStyles.getPropertyValue("--color-rani").trim() ||
-          rootStyles.getPropertyValue("--color-record").trim() ||
-          rootStyles.getPropertyValue("--color-primary").trim() ||
+          rootStyles.getPropertyValue("--color-text").trim() ||
+          rootStyles.getPropertyValue("--color-on-surface").trim() ||
           styles.color;
         const ruleColor =
+          rootStyles.getPropertyValue("--color-border-strong").trim() ||
           rootStyles.getPropertyValue("--color-border").trim() ||
           styles.borderTopColor ||
           styles.color;
 
         activeAnalyser.getByteFrequencyData(freqData);
+        activeAnalyser.getByteTimeDomainData(timeData);
+        let sumSquares = 0;
+        for (let i = 0; i < timeData.length; i += 1) {
+          const sample = (timeData[i] - 128) / 128;
+          sumSquares += sample * sample;
+        }
+        const rms = Math.sqrt(sumSquares / timeData.length);
+        onMicLevelRef.current?.(rms < 0.01 ? 0 : Math.min(1, rms * 3.2));
         ctx.clearRect(0, 0, lastWidth, lastHeight);
 
         const padX = 8;
@@ -324,8 +352,9 @@ export function VoiceRecorder({
       setRecording(false);
       setHasAnalyser(false);
       cleanupStream();
+      reportRecording(false);
     },
-    [cleanupStream]
+    [cleanupStream, reportRecording]
   );
 
   const startRecording = async () => {
@@ -431,6 +460,7 @@ export function VoiceRecorder({
       recorder.start();
       setHasAnalyser(analyserReady);
       setRecording(true);
+      reportRecording(true);
       setElapsed(0);
 
       let seconds = 0;
@@ -447,6 +477,7 @@ export function VoiceRecorder({
       cleanupStream();
       setHasAnalyser(false);
       setRecording(false);
+      reportRecording(false);
       const name = err instanceof DOMException ? err.name : "";
       if (name === "NotAllowedError" || name === "PermissionDeniedError") {
         setError(
@@ -479,16 +510,32 @@ export function VoiceRecorder({
 
   const isDisabled = disabled || busy;
   const isHero = variant === "hero";
+  const helperCopy = (
+    <p
+      className="m0 muted"
+      style={{ fontSize: "0.875rem", lineHeight: "1.25rem" }}
+    >
+      Up to <span className="mono-data">{maxSeconds}s</span> (
+      {languageHint || "code-mixed or English"}).
+    </p>
+  );
 
   return (
-    <div className="stack-3" style={{ minWidth: 0 }}>
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "var(--space-4)",
+        minWidth: 0,
+      }}
+    >
       <div
         className="voice-recorder-actions"
         style={{
           display: "flex",
           flexWrap: "wrap",
           alignItems: "center",
-          gap: isHero ? "var(--space-4)" : "var(--space-3)",
+          gap: "var(--space-4)",
           minWidth: 0,
         }}
       >
@@ -498,7 +545,7 @@ export function VoiceRecorder({
               display: "flex",
               flexWrap: "wrap",
               alignItems: "center",
-              gap: "var(--space-3)",
+              gap: "var(--space-4)",
               flex: "1 1 16rem",
               minWidth: 0,
             }}
@@ -531,8 +578,7 @@ export function VoiceRecorder({
                     style={{
                       width: "0%",
                       height: "100%",
-                      backgroundColor:
-                        "var(--color-rani-text, var(--color-rani, var(--color-primary)))",
+                      backgroundColor: "var(--color-text, var(--color-on-surface))",
                     }}
                   />
                 </div>
@@ -562,69 +608,63 @@ export function VoiceRecorder({
             >
               <Square size={16} strokeWidth={2.25} fill="currentColor" aria-hidden="true" />
               <span>Stop</span>
-              <span className="mono-data">
+              <span className="mono-data" style={{ fontSize: "0.875rem" }}>
                 {formatElapsed(elapsed)} / {formatElapsed(maxSeconds)}
               </span>
             </button>
           </div>
         ) : isHero ? (
-          <button
-            type="button"
-            className="pb-record-hero"
-            onClick={startRecording}
-            disabled={isDisabled}
-            aria-busy={busy}
-            style={{
-              display: "inline-flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: "var(--space-2)",
-              textAlign: "center",
-              flexShrink: 0,
-            }}
-          >
-            {busy ? (
-              <>
-                <Loader2 size={24} strokeWidth={2.25} className="spinner" aria-hidden="true" />
-                <span
-                  style={{
-                    fontSize: "0.8125rem",
-                    lineHeight: 1.2,
-                    maxWidth: "100%",
-                    overflowWrap: "anywhere",
-                  }}
-                >
-                  {busyLabel}
-                </span>
-              </>
-            ) : (
-              <>
-                <Mic size={28} strokeWidth={2.25} aria-hidden="true" />
-                <span
-                  style={{
-                    maxWidth: "100%",
-                    overflowWrap: "break-word",
-                  }}
-                >
-                  {idleLabel}
-                </span>
-              </>
-            )}
-          </button>
+          <>
+            <button
+              type="button"
+              className="pb-record-hero"
+              onClick={startRecording}
+              disabled={isDisabled}
+              aria-label={busy ? busyLabel : idleLabel}
+              aria-busy={busy}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              {busy ? (
+                <Loader2 size={32} strokeWidth={2.25} className="spinner" aria-hidden="true" />
+              ) : (
+                <Mic size={32} strokeWidth={2.25} aria-hidden="true" />
+              )}
+            </button>
+
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "var(--space-2)",
+                flex: "1 1 12rem",
+                minWidth: 0,
+              }}
+            >
+              <span
+                style={{
+                  fontSize: "1rem",
+                  lineHeight: "1.5rem",
+                  fontWeight: 700,
+                  color: "var(--color-text, var(--color-on-surface))",
+                }}
+              >
+                {busy ? busyLabel : idleLabel}
+              </span>
+              {helperCopy}
+            </div>
+          </>
         ) : (
           <button
             type="button"
-            className="pb-record-compact"
+            className="pb-btn pb-btn-rani pb-btn-shadow"
             onClick={startRecording}
             disabled={isDisabled}
             aria-busy={busy}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: "var(--space-2)",
-            }}
           >
             {busy ? (
               <>
@@ -660,10 +700,7 @@ export function VoiceRecorder({
         </button>
       </div>
 
-      <p className="type-body-small m0 muted">
-        Short clips up to <span className="mono-data">{maxSeconds}s</span>{" "}
-        ({languageHint || "code-mixed or English"}).
-      </p>
+      {recording || !isHero ? helperCopy : null}
 
       {autoStopped ? (
         <Banner tone="warning" onDismiss={() => setAutoStopped(false)}>
