@@ -117,16 +117,7 @@ export function AudioBar({
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   return (
-    <div
-      style={{
-        backgroundColor: "var(--color-surface-container)",
-        borderRadius: "var(--radius-md)",
-        padding: "var(--space-4)",
-        display: "flex",
-        flexDirection: "column",
-        gap: "var(--space-3)",
-      }}
-    >
+    <div className="audio-bar banner-enter">
       <audio
         ref={audioRef}
         src={src}
@@ -147,13 +138,7 @@ export function AudioBar({
         }}
       />
 
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "var(--space-3)",
-        }}
-      >
+      <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)" }}>
         <button
           type="button"
           className="m3-icon-btn m3-icon-btn-primary"
@@ -167,7 +152,7 @@ export function AudioBar({
           )}
         </button>
 
-        <div style={{ flex: "1 1 auto", minWidth: 0 }}>
+        <div className="audio-scrubber-col">
           <div
             ref={trackRef}
             role="slider"
@@ -177,6 +162,7 @@ export function AudioBar({
             aria-valuemax={Math.round(duration)}
             aria-valuenow={Math.round(currentTime)}
             aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
+            data-dragging={dragging ? "true" : "false"}
             className="audio-scrubber"
             onKeyDown={handleScrubberKeyDown}
             onPointerDown={(e) => {
@@ -201,25 +187,11 @@ export function AudioBar({
               />
             </div>
           </div>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "var(--space-2)",
-              marginTop: "calc(var(--space-2) * -1)",
-            }}
-          >
-            <span
-              className="mono-data type-body-small"
-              style={{ color: "var(--color-on-surface-variant)" }}
-            >
+          <div className="audio-time-row">
+            <span className="mono-data type-body-small muted">
               {formatTime(currentTime)}
             </span>
-            <span
-              className="mono-data type-body-small"
-              style={{ color: "var(--color-on-surface-variant)" }}
-            >
+            <span className="mono-data type-body-small muted">
               {formatTime(duration)}
             </span>
           </div>
@@ -227,14 +199,9 @@ export function AudioBar({
 
         <button
           type="button"
-          className="m3-btn m3-btn-outlined"
+          className="m3-btn m3-btn-outlined audio-speed-btn"
           aria-label={`Playback speed ${rate === 1 ? "normal" : "0.9 times"}. Click to switch.`}
           onClick={() => setRate((prev) => (prev === 1 ? 0.9 : 1))}
-          style={{
-            padding: "var(--space-0) var(--space-3)",
-            minWidth: "var(--size-control-lg)",
-            backgroundColor: "var(--color-surface-container-lowest)",
-          }}
         >
           <span className="mono-data type-label-small">
             {rate === 1 ? "1×" : "0.9×"}
@@ -242,42 +209,26 @@ export function AudioBar({
         </button>
       </div>
 
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          gap: "var(--space-2)",
-          color: "var(--color-on-surface-variant)",
-        }}
-      >
-        <Volume2 size={16} strokeWidth={1.75} aria-hidden="true" />
+      <div className="row-wrap muted">
+        {playing ? (
+          <span className="eq-bars eq-bars-active accent-ink" aria-hidden="true">
+            <span className="eq-bar" />
+            <span className="eq-bar" />
+            <span className="eq-bar" />
+          </span>
+        ) : (
+          <Volume2 size={16} strokeWidth={1.75} aria-hidden="true" />
+        )}
         <span className="type-body-small">
           {speakerLabel || (languageName ? `${languageName} voice` : "Spoken voice")}
         </span>
         {modelLabel ? (
-          <span
-            className="mono-data type-label-small"
-            style={{
-              padding: "var(--space-1) var(--space-2)",
-              borderRadius: "var(--radius-xs)",
-              backgroundColor: "var(--color-surface-container-high)",
-              color: "var(--color-on-surface)",
-            }}
-          >
+          <span className="mono-data type-label-small status-badge">
             {modelLabel}
           </span>
         ) : null}
         {cacheHit === true ? (
-          <span
-            className="type-label-small"
-            style={{
-              padding: "var(--space-1) var(--space-2)",
-              borderRadius: "var(--radius-xs)",
-              backgroundColor: "var(--color-success-container)",
-              color: "var(--color-on-success-container)",
-            }}
-          >
+          <span className="type-label-small status-badge status-badge-resolved">
             Cached ₹0.00
           </span>
         ) : cacheHit === false && estimatedInr !== null && estimatedInr !== undefined ? (
@@ -289,11 +240,7 @@ export function AudioBar({
       </div>
 
       {error ? (
-        <p
-          role="alert"
-          className="type-body-small"
-          style={{ margin: "var(--space-0)", color: "var(--color-error)" }}
-        >
+        <p role="alert" className="type-body-small m0" style={{ color: "var(--color-error)" }}>
           {error}
         </p>
       ) : null}

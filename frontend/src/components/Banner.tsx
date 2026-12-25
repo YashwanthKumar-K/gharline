@@ -52,7 +52,7 @@ export function Banner({ tone, title, children, onDismiss, className }: BannerPr
   return (
     <div
       role={style.role}
-      className={className}
+      className={className ? `banner-enter ${className}` : "banner-enter"}
       style={{
         display: "flex",
         alignItems: "flex-start",

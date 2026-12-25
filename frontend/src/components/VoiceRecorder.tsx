@@ -44,7 +44,7 @@ export function VoiceRecorder({
   uploadLabel = "Upload audio",
   languageHint,
   busy = false,
-  busyLabel = "Processing audio...",
+  busyLabel = "Processing audio…",
   disabled = false,
   maxSeconds = 30,
   onAudioReady,
@@ -193,15 +193,8 @@ export function VoiceRecorder({
   const isDisabled = disabled || busy;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          gap: "var(--space-3)",
-        }}
-      >
+    <div className="stack-2">
+      <div className="voice-recorder-actions">
         {recording ? (
           <button
             type="button"
@@ -209,9 +202,16 @@ export function VoiceRecorder({
             onClick={() => stopRecording(false)}
             aria-label={`Stop recording. Elapsed ${elapsed} seconds`}
           >
-            <span className="recording-dot" aria-hidden="true" />
+            <span className="recording-dot-wrap" aria-hidden="true">
+              <span className="recording-dot" />
+            </span>
+            <span className="eq-bars eq-bars-active" aria-hidden="true">
+              <span className="eq-bar" />
+              <span className="eq-bar" />
+              <span className="eq-bar" />
+            </span>
             <span>Stop</span>
-            <span className="mono-data" style={{ marginLeft: "var(--space-1)" }}>
+            <span className="mono-data">
               {formatElapsed(elapsed)} / {formatElapsed(maxSeconds)}
             </span>
             <Square size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -258,13 +258,7 @@ export function VoiceRecorder({
         </button>
       </div>
 
-      <p
-        className="type-body-small"
-        style={{
-          margin: "var(--space-0)",
-          color: "var(--color-on-surface-variant)",
-        }}
-      >
+      <p className="type-body-small m0 muted">
         Short clips up to <span className="mono-data">{maxSeconds}s</span>{" "}
         ({languageHint || "code-mixed or English"}).
       </p>

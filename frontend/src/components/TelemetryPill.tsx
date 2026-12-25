@@ -77,22 +77,13 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
           setOpen(next);
           if (next) onRefresh();
         }}
-        className="m3-btn"
-        style={{
-          minHeight: "var(--size-touch-min)",
-          padding: "var(--space-0) var(--space-3)",
-          borderRadius: "var(--radius-full)",
-          backgroundColor: "var(--color-surface-container-low)",
-          border: "1px solid var(--color-outline-variant)",
-          color: "var(--color-on-surface)",
-          gap: "var(--space-2)",
-        }}
+        className="m3-btn telemetry-trigger"
       >
         <Activity
           size={16}
           strokeWidth={1.75}
           aria-hidden="true"
-          style={{ color: "var(--color-primary)" }}
+          className="accent-ink"
         />
         <span className="type-label-small">Spend</span>
         <span className="mono-data type-label-small">
@@ -105,30 +96,10 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
           id={popoverId}
           role="dialog"
           aria-label="API usage and cost summary"
-          className="popover-surface"
-          style={{
-            position: "absolute",
-            right: "var(--space-0)",
-            top: "calc(100% + var(--space-2))",
-            width: "min(var(--size-popover), calc(100vw - var(--space-8)))",
-            maxHeight: "min(75dvh, 32rem)",
-            overflowY: "auto",
-            padding: "var(--space-4)",
-            zIndex: 50,
-          }}
+          className="popover-surface telemetry-popover"
         >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "var(--space-2)",
-              marginBottom: "var(--space-3)",
-            }}
-          >
-            <h2 className="type-title-small" style={{ margin: "var(--space-0)" }}>
-              Sarvam API usage
-            </h2>
+          <div className="row-between" style={{ marginBottom: "var(--space-3)" }}>
+            <h2 className="type-title-small m0">Sarvam API usage</h2>
             <div style={{ display: "flex", alignItems: "center", gap: "var(--space-1)" }}>
               <button
                 type="button"
@@ -158,63 +129,25 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
             </div>
           </div>
 
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(7.5rem, 1fr))",
-              gap: "var(--space-3)",
-              padding: "var(--space-3)",
-              borderRadius: "var(--radius-sm)",
-              backgroundColor: "var(--color-surface-container-low)",
-              marginBottom: "var(--space-4)",
-            }}
-          >
+          <div className="telemetry-summary-grid">
             <div>
-              <p
-                className="type-body-small"
-                style={{
-                  margin: "var(--space-0)",
-                  color: "var(--color-on-surface-variant)",
-                }}
-              >
-                Estimated spend
-              </p>
-              <p
-                className="mono-data type-title-medium"
-                style={{ margin: "var(--space-0)", marginTop: "var(--space-1)" }}
-              >
+              <p className="type-body-small m0 muted">Estimated spend</p>
+              <p className="mono-data type-title-medium m0" style={{ marginTop: "var(--space-1)" }}>
                 {formatInr(totalInr)}
               </p>
             </div>
             <div>
-              <p
-                className="type-body-small"
-                style={{
-                  margin: "var(--space-0)",
-                  color: "var(--color-on-surface-variant)",
-                }}
-              >
-                Remaining of{" "}
-                <span className="mono-data">₹{budgetInr.toFixed(0)}</span>
+              <p className="type-body-small m0 muted">
+                Remaining of <span className="mono-data">₹{budgetInr.toFixed(0)}</span>
               </p>
-              <p
-                className="mono-data type-title-medium"
-                style={{ margin: "var(--space-0)", marginTop: "var(--space-1)" }}
-              >
+              <p className="mono-data type-title-medium m0" style={{ marginTop: "var(--space-1)" }}>
                 {formatInr(remainingInr)}
               </p>
             </div>
           </div>
 
           <div style={{ marginBottom: "var(--space-4)" }}>
-            <h3
-              className="type-label-medium"
-              style={{
-                margin: "var(--space-0)",
-                marginBottom: "var(--space-2)",
-                color: "var(--color-on-surface-variant)",
-              }}
-            >
+            <h3 className="type-label-medium m0 muted" style={{ marginBottom: "var(--space-2)" }}>
               By pillar
             </h3>
             {summary && summary.by_pillar.length > 0 ? (
@@ -232,21 +165,13 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
                     }}
                   >
                     <div style={{ minWidth: 0 }}>
-                      <p className="type-body-medium" style={{ margin: "var(--space-0)" }}>
+                      <p className="type-body-medium m0">
                         {PILLAR_LABELS[row.product_pillar] ?? row.product_pillar}
                       </p>
-                      <p
-                        className="type-body-small"
-                        style={{
-                          margin: "var(--space-0)",
-                          color: "var(--color-on-surface-variant)",
-                        }}
-                      >
+                      <p className="type-body-small m0 muted">
                         <span className="tabular-nums">{row.calls}</span>{" "}
                         {row.calls === 1 ? "call" : "calls"}
-                        {row.cache_hits > 0
-                          ? `, ${row.cache_hits} cached`
-                          : ""}
+                        {row.cache_hits > 0 ? `, ${row.cache_hits} cached` : ""}
                       </p>
                     </div>
                     <span className="mono-data type-body-medium">
@@ -256,27 +181,12 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
                 ))}
               </ul>
             ) : (
-              <p
-                className="type-body-small"
-                style={{
-                  margin: "var(--space-0)",
-                  color: "var(--color-on-surface-variant)",
-                }}
-              >
-                No API calls logged yet.
-              </p>
+              <p className="type-body-small m0 muted">No API calls logged yet.</p>
             )}
           </div>
 
           <div>
-            <h3
-              className="type-label-medium"
-              style={{
-                margin: "var(--space-0)",
-                marginBottom: "var(--space-2)",
-                color: "var(--color-on-surface-variant)",
-              }}
-            >
+            <h3 className="type-label-medium m0 muted" style={{ marginBottom: "var(--space-2)" }}>
               Recent events
             </h3>
             {summary && summary.recent_events.length > 0 ? (
@@ -296,31 +206,19 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
                       }}
                     >
                       <div style={{ minWidth: 0 }}>
-                        <p
-                          className="type-body-small"
-                          style={{ margin: "var(--space-0)", fontWeight: 500 }}
-                        >
+                        <p className="type-body-small m0" style={{ fontWeight: 500 }}>
                           {evt.operation}
                           {isCached ? " (cached)" : ""}
                         </p>
                         <p
-                          className="mono-data type-body-small"
-                          style={{
-                            margin: "var(--space-0)",
-                            color: "var(--color-on-surface-variant)",
-                            overflowWrap: "anywhere",
-                          }}
+                          className="mono-data type-body-small m0 muted"
+                          style={{ overflowWrap: "anywhere" }}
                         >
                           {evt.model_id}
-                          {evt.latency_ms !== null
-                            ? ` ${evt.latency_ms}ms`
-                            : ""}
+                          {evt.latency_ms !== null ? ` ${evt.latency_ms}ms` : ""}
                         </p>
                       </div>
-                      <span
-                        className="mono-data type-body-small"
-                        style={{ flexShrink: 0 }}
-                      >
+                      <span className="mono-data type-body-small" style={{ flexShrink: 0 }}>
                         {isCached ? "₹0.00" : formatInr(evt.estimated_inr)}
                       </span>
                     </li>
@@ -328,13 +226,7 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
                 })}
               </ul>
             ) : (
-              <p
-                className="type-body-small"
-                style={{
-                  margin: "var(--space-0)",
-                  color: "var(--color-on-surface-variant)",
-                }}
-              >
+              <p className="type-body-small m0 muted">
                 Events appear here after your first note, card, or read-aloud run.
               </p>
             )}

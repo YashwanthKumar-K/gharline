@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { PhoneCall, Plus, Users } from "lucide-react";
+import { Moon, PhoneCall, Plus, Sun, Users } from "lucide-react";
 import {
   ApiError,
   fetchLanguages,
@@ -7,7 +7,6 @@ import {
   getHealth,
   getProfiles,
   getTelemetrySummary,
-  toHtmlLang,
 } from "./api";
 import { Banner } from "./components/Banner";
 import { TelemetryPill } from "./components/TelemetryPill";
@@ -21,17 +20,56 @@ import { HomeView } from "./views/HomeView";
 import { ProfilesView } from "./views/ProfilesView";
 
 type PrimaryView = "desk" | "family";
+type ThemePref = "auto" | "light" | "dark";
 
-const PLANNED_LAYERS = [
-  "Consented calls (Layer 3)",
-  "Bill explainer (Layer 4)",
-  "Reminders PWA (Layer 5)",
-];
+function resolveTheme(pref: ThemePref): "light" | "dark" {
+  if (pref === "light" || pref === "dark") return pref;
+  if (typeof window !== "undefined" && window.matchMedia) {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  }
+  return "light";
+}
+
+function BootSkeleton() {
+  return (
+    <div className="stack-6" aria-busy="true" aria-label="Loading workspace">
+      <div className="row-wrap" style={{ paddingBottom: "var(--space-4)", borderBottom: "1px solid var(--color-outline-variant)" }}>
+        <div className="skeleton-block" style={{ width: "8rem", height: "var(--size-touch-min)", borderRadius: "var(--radius-full)" }} />
+        <div className="skeleton-block" style={{ width: "8rem", height: "var(--size-touch-min)", borderRadius: "var(--radius-full)" }} />
+      </div>
+      <div className="home-band">
+        <div className="stack-6">
+          <div className="stack-2">
+            <div className="skeleton-line skeleton-line-lg" style={{ width: "12rem" }} />
+            <div className="skeleton-line" style={{ width: "20rem", maxWidth: "100%" }} />
+          </div>
+          <div className="skeleton-block" style={{ height: "14rem" }} />
+          <div className="skeleton-block" style={{ height: "10rem" }} />
+        </div>
+        <div className="skeleton-block" style={{ height: "24rem" }} />
+      </div>
+    </div>
+  );
+}
 
 export function App() {
   const [scrolled, setScrolled] = useState(false);
   const [activeView, setActiveView] = useState<PrimaryView>("desk");
   const [openAddProfileOnMount, setOpenAddProfileOnMount] = useState(false);
+  const [themePref, setThemePref] = useState<ThemePref>(() => {
+    try {
+      const saved = localStorage.getItem("gharline-theme");
+      if (saved === "light" || saved === "dark" || saved === "auto") return saved;
+    } catch {
+      // Ignore storage restrictions
+    }
+    return "auto";
+  });
+  const [effectiveTheme, setEffectiveTheme] = useState<"light" | "dark">(() =>
+    resolveTheme(themePref)
+  );
 
   const [languages, setLanguages] = useState<LanguageInfo[]>([]);
   const [profiles, setProfiles] = useState<FamilyProfile[]>([]);
@@ -128,11 +166,6 @@ export function App() {
     return profiles.find((p) => p.id === activeProfileId) ?? profiles[0];
   }, [activeProfileId, profiles]);
 
-  const activeLangMeta = useMemo(() => {
-    if (!activeProfile) return undefined;
-    return languages.find((l) => l.code === activeProfile.language_code);
-  }, [activeProfile, languages]);
-
   // Reload speakers dynamically whenever activeProfile.language_code changes
   useEffect(() => {
     const langCode = activeProfile?.language_code;
@@ -186,10 +219,33 @@ export function App() {
     setActiveView("family");
   }, []);
 
-  const activeNativeName =
-    activeLangMeta?.native_name ?? activeProfile?.native_name ?? "";
-  const activeHtmlLang = toHtmlLang(activeProfile?.language_code);
   const pageTitle = activeView === "desk" ? "Call desk" : "Family";
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", themePref);
+    try {
+      localStorage.setItem("gharline-theme", themePref);
+    } catch {
+      // Ignore storage restrictions
+    }
+    setEffectiveTheme(resolveTheme(themePref));
+    if (themePref !== "auto" || typeof window === "undefined" || !window.matchMedia) {
+      return;
+    }
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => setEffectiveTheme(mq.matches ? "dark" : "light");
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, [themePref]);
+
+  const toggleTheme = useCallback(() => {
+    const next: ThemePref = resolveTheme(themePref) === "dark" ? "light" : "dark";
+    setThemePref(next);
+  }, [themePref]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }, [activeView]);
 
   return (
     <div className="app-shell">
@@ -197,33 +253,20 @@ export function App() {
         Skip to main content
       </a>
 
-      {/* Tablet 80px rail / Desktop 240px sidebar */}
+      {/* Committed deep-pine tablet 80px rail / desktop 240px sidebar */}
       <nav className="app-nav-desktop" aria-label="Primary">
         <div
           style={{
             display: "flex",
             alignItems: "center",
-            gap: "var(--space-2)",
-            padding: "var(--space-0) var(--space-2)",
+            gap: "var(--space-3)",
+            padding: "var(--space-0) var(--space-1)",
           }}
         >
-          <span
-            aria-hidden="true"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              width: "var(--size-control-sm)",
-              height: "var(--size-control-sm)",
-              borderRadius: "var(--radius-sm)",
-              backgroundColor: "var(--color-primary)",
-              color: "var(--color-on-primary)",
-              flexShrink: 0,
-            }}
-          >
+          <span aria-hidden="true" className="shell-brand-badge">
             <PhoneCall size={20} strokeWidth={1.75} />
           </span>
-          <span className="sidebar-brand-text type-title-medium">GharLine</span>
+          <span className="sidebar-brand-text brand-wordmark">GharLine</span>
         </div>
 
         <div className="sidebar-nav-list">
@@ -250,51 +293,27 @@ export function App() {
           </button>
         </div>
 
-        <div
-          className="sidebar-roadmap"
-          style={{
-            marginTop: "auto",
-            paddingTop: "var(--space-4)",
-            borderTop: "1px solid var(--color-outline-variant)",
-          }}
-        >
-          <p
-            className="type-label-medium"
-            style={{
-              margin: "var(--space-0)",
-              marginBottom: "var(--space-2)",
-              color: "var(--color-on-surface-variant)",
-            }}
+        <div className="shell-footer stack-3">
+          <button
+            type="button"
+            className="shell-theme-btn"
+            onClick={toggleTheme}
+            aria-label={`Switch to ${effectiveTheme === "dark" ? "light" : "dark"} theme`}
           >
-            Layers 1 and 2 active
+            {effectiveTheme === "dark" ? (
+              <Sun size={16} strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Moon size={16} strokeWidth={1.75} aria-hidden="true" />
+            )}
+            <span className="sidebar-nav-label type-label-medium">
+              {effectiveTheme === "dark" ? "Light theme" : "Dark theme"}
+            </span>
+          </button>
+          <p className="shell-lang-meta type-body-small m0 tabular-nums">
+            {languages.length > 0
+              ? `${languages.length} Indian languages ready`
+              : "Multilingual call desk"}
           </p>
-          <p
-            className="type-body-small"
-            style={{
-              margin: "var(--space-0)",
-              marginBottom: "var(--space-3)",
-              color: "var(--color-on-surface-variant)",
-            }}
-          >
-            Upcoming layers (not built yet):
-          </p>
-          <ul
-            style={{
-              listStyle: "none",
-              margin: "var(--space-0)",
-              padding: "var(--space-0)",
-              display: "flex",
-              flexDirection: "column",
-              gap: "var(--space-2)",
-              color: "var(--color-on-surface-variant)",
-            }}
-          >
-            {PLANNED_LAYERS.map((label) => (
-              <li key={label} className="type-body-small">
-                {label}
-              </li>
-            ))}
-          </ul>
         </div>
       </nav>
 
@@ -303,54 +322,40 @@ export function App() {
         <header
           className={`app-topbar${scrolled ? " app-topbar-scrolled" : ""}`}
         >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "var(--space-3)",
-              minWidth: 0,
-            }}
-          >
+          <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", minWidth: 0 }}>
             <span className="topbar-brand-mobile type-title-medium">
               <PhoneCall
                 size={20}
                 strokeWidth={1.75}
                 aria-hidden="true"
-                style={{ color: "var(--color-primary)" }}
+                className="accent-ink"
               />
-              <span>GharLine</span>
+              <span className="brand-wordmark">GharLine</span>
             </span>
             <span className="topbar-page-desktop type-title-medium">
               {pageTitle}
             </span>
-            {activeView === "desk" && activeProfile ? (
-              <span
-                className="type-body-medium"
-                style={{
-                  color: "var(--color-on-surface-variant)",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "var(--space-2)",
-                }}
-              >
-                <span>{activeProfile.display_name}</span>
-                {activeHtmlLang !== "en" && activeNativeName ? (
-                  <span lang={activeHtmlLang} className="type-label-small">
-                    {activeNativeName}
-                  </span>
-                ) : null}
-              </span>
-            ) : null}
           </div>
 
-          <TelemetryPill
-            summary={telemetry}
-            loading={telemetryLoading}
-            onRefresh={refreshTelemetry}
-          />
+          <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
+            <button
+              type="button"
+              className="m3-icon-btn topbar-theme-btn"
+              onClick={toggleTheme}
+              aria-label={`Switch to ${effectiveTheme === "dark" ? "light" : "dark"} theme`}
+            >
+              {effectiveTheme === "dark" ? (
+                <Sun size={20} strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <Moon size={20} strokeWidth={1.75} aria-hidden="true" />
+              )}
+            </button>
+            <TelemetryPill
+              summary={telemetry}
+              loading={telemetryLoading}
+              onRefresh={refreshTelemetry}
+            />
+          </div>
         </header>
 
         <main id="main-content" className="app-content">
@@ -363,24 +368,9 @@ export function App() {
           ) : null}
 
           {bootLoading ? (
-            <p
-              className="type-body-large"
-              style={{
-                margin: "var(--space-0)",
-                color: "var(--color-on-surface-variant)",
-              }}
-            >
-              Loading GharLine...
-            </p>
+            <BootSkeleton />
           ) : bootError ? (
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: "var(--space-4)",
-                maxWidth: "48ch",
-              }}
-            >
+            <div className="stack-4" style={{ maxWidth: "48ch" }}>
               <Banner tone="error" title="Backend unavailable">
                 {bootError}
               </Banner>
@@ -393,66 +383,57 @@ export function App() {
                 Retry connection
               </button>
             </div>
-          ) : activeView === "family" ? (
-            <ProfilesView
-              profiles={profiles}
-              activeProfileId={activeProfile?.id ?? null}
-              languages={languages}
-              openAddOnMount={openAddProfileOnMount}
-              onConsumedOpenAdd={() => setOpenAddProfileOnMount(false)}
-              onSelectProfile={(id) => setActiveProfileId(id)}
-              onOpenCallDesk={(id) => {
-                setActiveProfileId(id);
-                setActiveView("desk");
-              }}
-              onProfilesChanged={refreshProfiles}
-            />
-          ) : !activeProfile ? (
-            <section
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "flex-start",
-                gap: "var(--space-4)",
-                maxWidth: "48ch",
-              }}
-            >
-              <h1
-                className="type-headline-large"
-                style={{ margin: "var(--space-0)" }}
-              >
-                Call desk
-              </h1>
-              <Banner tone="info" title="No family profiles yet">
-                Add your first family member with their preferred Indian language to start capturing notes and generating call cards.
-              </Banner>
-              <button
-                type="button"
-                className="m3-btn m3-btn-primary"
-                onClick={handleOpenAddFirstMember}
-              >
-                <Plus size={20} strokeWidth={1.75} aria-hidden="true" />
-                <span>Add family member</span>
-              </button>
-            </section>
           ) : (
-            <HomeView
-              profile={activeProfile}
-              profiles={profiles}
-              languages={languages}
-              speakers={speakers}
-              speakersLoading={speakersLoading}
-              ttsModelLabel={ttsModelLabel}
-              onSelectProfile={(id) => setActiveProfileId(id)}
-              onOpenFamily={() => setActiveView("family")}
-              onDataChanged={handleDeskDataChanged}
-              onLastCallUpdated={handleLastCallUpdated}
-            />
+            <div key={activeView} className="view-enter">
+              {activeView === "family" ? (
+                <ProfilesView
+                  profiles={profiles}
+                  activeProfileId={activeProfile?.id ?? null}
+                  languages={languages}
+                  openAddOnMount={openAddProfileOnMount}
+                  onConsumedOpenAdd={() => setOpenAddProfileOnMount(false)}
+                  onSelectProfile={(id) => setActiveProfileId(id)}
+                  onOpenCallDesk={(id) => {
+                    setActiveProfileId(id);
+                    setActiveView("desk");
+                  }}
+                  onProfilesChanged={refreshProfiles}
+                />
+              ) : !activeProfile ? (
+                <section className="stack-4" style={{ alignItems: "flex-start", maxWidth: "48ch" }}>
+                  <h1 className="type-headline-large m0">Call desk</h1>
+                  <Banner tone="info" title="No family profiles yet">
+                    Add your first family member with their preferred Indian language to start capturing notes and generating call cards.
+                  </Banner>
+                  <button
+                    type="button"
+                    className="m3-btn m3-btn-primary"
+                    onClick={handleOpenAddFirstMember}
+                  >
+                    <Plus size={20} strokeWidth={1.75} aria-hidden="true" />
+                    <span>Add family member</span>
+                  </button>
+                </section>
+              ) : (
+                <HomeView
+                  profile={activeProfile}
+                  profiles={profiles}
+                  languages={languages}
+                  speakers={speakers}
+                  speakersLoading={speakersLoading}
+                  ttsModelLabel={ttsModelLabel}
+                  onSelectProfile={(id) => setActiveProfileId(id)}
+                  onOpenFamily={() => setActiveView("family")}
+                  onDataChanged={handleDeskDataChanged}
+                  onLastCallUpdated={handleLastCallUpdated}
+                />
+              )}
+            </div>
           )}
         </main>
       </div>
 
-      {/* Compact mobile bottom navigation (2 real primary views) */}
+      {/* Compact mobile bottom navigation */}
       <nav className="app-bottom-nav" aria-label="Primary sections">
         <button
           type="button"

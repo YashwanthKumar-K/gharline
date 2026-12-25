@@ -2,7 +2,6 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   Bookmark,
-  Check,
   Loader2,
   PhoneCall,
   Plus,
@@ -15,13 +14,14 @@ import {
   createProfile,
   deleteMemory,
   deleteProfile,
+  detectIndicLang,
   fetchSpeakers,
   formatSpeakerLabel,
   toHtmlLang,
-  detectIndicLang,
   updateProfile,
 } from "../api";
 import { Banner } from "../components/Banner";
+import { MonogramAvatar, SegmentedControl } from "../components/Controls";
 import type {
   FamilyProfile,
   LanguageInfo,
@@ -43,8 +43,8 @@ interface ProfilesViewProps {
 const TONE_OPTIONS: Array<{ value: TonePref; label: string; hint: string }> = [
   {
     value: "warm_respectful",
-    label: "Warm & respectful",
-    hint: "Polite honorifics for parents and elders.",
+    label: "Warm",
+    hint: "Warm & respectful: polite honorifics for parents and elders.",
   },
   {
     value: "casual",
@@ -477,33 +477,18 @@ export function ProfilesView({
   const showEmptyAll = profiles.length === 0 && !isCreating;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-8)" }}>
+    <div className="stack-8">
       {/* Editorial Header */}
       <section
         aria-labelledby="family-heading"
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "flex-end",
-          justifyContent: "space-between",
-          gap: "var(--space-4)",
-        }}
+        className="row-between"
+        style={{ alignItems: "flex-end", gap: "var(--space-4)" }}
       >
-        <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
-          <h1
-            id="family-heading"
-            className="type-headline-large"
-            style={{ margin: "var(--space-0)" }}
-          >
+        <div className="stack-2">
+          <h1 id="family-heading" className="type-headline-large m0">
             Family
           </h1>
-          <p
-            className="type-body-large prose-measure"
-            style={{
-              margin: "var(--space-0)",
-              color: "var(--color-on-surface-variant)",
-            }}
-          >
+          <p className="type-body-large prose-measure m0 muted">
             Keep each relative&apos;s language, speaking tone, voice persona, and memory notes separate.
           </p>
         </div>
@@ -520,11 +505,9 @@ export function ProfilesView({
 
       {showEmptyAll ? (
         <section
+          className="stack-4"
           style={{
-            display: "flex",
-            flexDirection: "column",
             alignItems: "flex-start",
-            gap: "var(--space-4)",
             paddingTop: "var(--space-8)",
             borderTop: "1px solid var(--color-outline-variant)",
             maxWidth: "48ch",
@@ -545,17 +528,9 @@ export function ProfilesView({
           >
             <Users size={24} strokeWidth={1.75} />
           </span>
-          <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
-            <h2 className="type-title-large" style={{ margin: "var(--space-0)" }}>
-              Add your first family member
-            </h2>
-            <p
-              className="type-body-medium"
-              style={{
-                margin: "var(--space-0)",
-                color: "var(--color-on-surface-variant)",
-              }}
-            >
+          <div className="stack-2">
+            <h2 className="type-title-large m0">Add your first family member</h2>
+            <p className="type-body-medium m0 muted">
               Create a profile with a preferred Indian language and speaking style to start recording mid-week notes and generating call cards.
             </p>
           </div>
@@ -570,27 +545,21 @@ export function ProfilesView({
         </section>
       ) : (
         <div className="profiles-grid">
-          {/* Flat hairline-divided roster */}
+          {/* Flat hairline-divided monogram roster */}
           <section aria-label="Family roster" style={{ minWidth: 0 }}>
             <h2
-              className="type-title-small"
-              style={{
-                margin: "var(--space-0)",
-                marginBottom: "var(--space-3)",
-                color: "var(--color-on-surface-variant)",
-              }}
+              className="type-title-small m0 muted"
+              style={{ marginBottom: "var(--space-3)" }}
             >
               Saved profiles ({profiles.length})
             </h2>
 
             {profiles.length === 0 ? (
               <p
-                className="type-body-medium"
+                className="type-body-medium m0 muted"
                 style={{
-                  margin: "var(--space-0)",
                   paddingTop: "var(--space-4)",
                   borderTop: "1px solid var(--color-outline-variant)",
-                  color: "var(--color-on-surface-variant)",
                 }}
               >
                 No saved profiles yet. Complete the form to add your first family member.
@@ -607,12 +576,7 @@ export function ProfilesView({
                   const memoryCount = person.memory_count ?? person.memory_snippets.length;
 
                   return (
-                    <li
-                      key={person.id}
-                      style={{
-                        borderBottom: "1px solid var(--color-outline-variant)",
-                      }}
-                    >
+                    <li key={person.id} className="roster-item-wrap">
                       <button
                         type="button"
                         className="roster-row-btn"
@@ -622,78 +586,65 @@ export function ProfilesView({
                           onSelectProfile(person.id);
                         }}
                       >
-                        <div
-                          style={{
-                            display: "flex",
-                            flexWrap: "wrap",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: "var(--space-2)",
-                          }}
-                        >
-                          <div
-                            style={{
-                              display: "flex",
-                              flexWrap: "wrap",
-                              alignItems: "center",
-                              gap: "var(--space-2)",
-                              minWidth: 0,
-                            }}
-                          >
-                            <span className="type-title-medium">
-                              {person.display_name}
-                            </span>
-                            {person.relationship ? (
-                              <span
-                                className="type-body-small"
-                                style={{
-                                  color: selected
-                                    ? "var(--color-on-primary-container)"
-                                    : "var(--color-on-surface-variant)",
-                                }}
-                              >
-                                {person.relationship}
+                        <MonogramAvatar
+                          name={person.display_name}
+                          seed={person.id}
+                          size="md"
+                        />
+
+                        <div className="stack-1" style={{ flex: "1 1 auto", minWidth: 0 }}>
+                          <div className="row-between" style={{ gap: "var(--space-2)" }}>
+                            <div className="row-wrap" style={{ gap: "var(--space-2)", minWidth: 0 }}>
+                              <span className="type-title-medium">
+                                {person.display_name}
                               </span>
-                            ) : null}
+                              {person.relationship ? (
+                                <span
+                                  className="type-body-small"
+                                  style={{
+                                    color: selected
+                                      ? "var(--color-on-primary-container)"
+                                      : "var(--color-on-surface-variant)",
+                                  }}
+                                >
+                                  {person.relationship}
+                                </span>
+                              ) : null}
+                            </div>
+
+                            <span
+                              lang={htmlLang !== "en" ? htmlLang : undefined}
+                              className="type-label-small status-badge"
+                              style={{
+                                backgroundColor: selected
+                                  ? "var(--color-surface-container-lowest)"
+                                  : "var(--color-surface-container)",
+                                flexShrink: 0,
+                              }}
+                            >
+                              {nativeLabel}
+                            </span>
                           </div>
 
-                          <span
-                            lang={htmlLang !== "en" ? htmlLang : undefined}
-                            className="type-label-small"
+                          <div
+                            className="row-wrap"
                             style={{
-                              padding: "var(--space-1) var(--space-2)",
-                              borderRadius: "var(--radius-xs)",
-                              backgroundColor: selected
-                                ? "var(--color-surface-container-lowest)"
-                                : "var(--color-surface-container)",
-                              color: "var(--color-on-surface)",
-                              flexShrink: 0,
+                              gap: "var(--space-3)",
+                              color: selected
+                                ? "var(--color-on-primary-container)"
+                                : "var(--color-on-surface-variant)",
                             }}
                           >
-                            {nativeLabel}
-                          </span>
-                        </div>
-
-                        <div
-                          style={{
-                            display: "flex",
-                            flexWrap: "wrap",
-                            alignItems: "center",
-                            gap: "var(--space-3)",
-                            color: selected
-                              ? "var(--color-on-primary-container)"
-                              : "var(--color-on-surface-variant)",
-                          }}
-                        >
-                          <span className="type-body-small tabular-nums">
-                            {openCount} open {openCount === 1 ? "item" : "items"}
-                          </span>
-                          <span className="type-body-small tabular-nums">
-                            {memoryCount} {memoryCount === 1 ? "memory" : "memories"}
-                          </span>
-                          <span className="type-body-small">
-                            {formatRelativeDate(person.last_call_at)}
-                          </span>
+                            <span className="type-body-small tabular-nums">
+                              {openCount} open {openCount === 1 ? "item" : "items"}
+                            </span>
+                            <span className="type-body-small tabular-nums">
+                              {memoryCount} {memoryCount === 1 ? "memory" : "memories"}
+                            </span>
+                            <span className="type-body-small">
+                              {formatRelativeDate(person.last_call_at)}
+                            </span>
+                          </div>
                         </div>
                       </button>
                     </li>
@@ -704,51 +655,35 @@ export function ProfilesView({
           </section>
 
           {/* Detail well */}
-          <aside
-            className="profile-detail-well"
-            aria-labelledby="profile-detail-heading"
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: "var(--space-6)",
-              minWidth: 0,
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "var(--space-3)",
-              }}
-            >
-              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "var(--space-2)" }}>
-                <h2
-                  id="profile-detail-heading"
-                  className="type-title-large"
-                  style={{ margin: "var(--space-0)" }}
-                >
-                  {isCreating
-                    ? "New family member"
-                    : selectedProfile?.display_name ?? "Profile"}
-                </h2>
+          <aside className="profile-detail-well" aria-labelledby="profile-detail-heading">
+            <div className="row-between">
+              <div className="row-wrap" style={{ alignItems: "center", gap: "var(--space-3)" }}>
                 {!isCreating && selectedProfile ? (
-                  (() => {
-                    const langMeta = langMap.get(selectedProfile.language_code);
-                    const htmlLang = toHtmlLang(selectedProfile.language_code);
-                    if (htmlLang === "en" || !langMeta?.native_name) return null;
-                    return (
-                      <span
-                        lang={htmlLang}
-                        className="type-body-large"
-                        style={{ color: "var(--color-primary)" }}
-                      >
-                        {langMeta.native_name}
-                      </span>
-                    );
-                  })()
+                  <MonogramAvatar
+                    name={selectedProfile.display_name}
+                    seed={selectedProfile.id}
+                    size="md"
+                  />
                 ) : null}
+                <div className="row-wrap" style={{ alignItems: "baseline", gap: "var(--space-2)" }}>
+                  <h2 id="profile-detail-heading" className="type-title-large m0">
+                    {isCreating
+                      ? "New family member"
+                      : selectedProfile?.display_name ?? "Profile"}
+                  </h2>
+                  {!isCreating && selectedProfile ? (
+                    (() => {
+                      const langMeta = langMap.get(selectedProfile.language_code);
+                      const htmlLang = toHtmlLang(selectedProfile.language_code);
+                      if (htmlLang === "en" || !langMeta?.native_name) return null;
+                      return (
+                        <span lang={htmlLang} className="type-body-large accent-ink">
+                          {langMeta.native_name}
+                        </span>
+                      );
+                    })()
+                  ) : null}
+                </div>
               </div>
 
               {!isCreating && selectedProfile ? (
@@ -763,18 +698,9 @@ export function ProfilesView({
               ) : null}
             </div>
 
-            <form
-              onSubmit={handleSaveProfile}
-              style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)" }}
-            >
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(12rem, 1fr))",
-                  gap: "var(--space-4)",
-                }}
-              >
-                <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
+            <form onSubmit={handleSaveProfile} className="stack-4">
+              <div className="form-two-col">
+                <div className="stack-2">
                   <label htmlFor={nameId} className="type-label-medium">
                     Display name
                   </label>
@@ -790,7 +716,7 @@ export function ProfilesView({
                   />
                 </div>
 
-                <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
+                <div className="stack-2">
                   <label htmlFor={relationshipId} className="type-label-medium">
                     Relationship (optional)
                   </label>
@@ -806,7 +732,7 @@ export function ProfilesView({
                 </div>
               </div>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
+              <div className="stack-2">
                 <label htmlFor={languageId} className="type-label-medium">
                   Preferred language
                 </label>
@@ -831,94 +757,35 @@ export function ProfilesView({
                   ))}
                 </select>
                 {selectedLangInfo?.tone_note ? (
-                  <p
-                    className="type-body-small"
-                    style={{
-                      margin: "var(--space-0)",
-                      color: "var(--color-on-surface-variant)",
-                    }}
-                  >
+                  <p className="type-body-small m0 muted">
                     {selectedLangInfo.tone_note}
                   </p>
                 ) : null}
               </div>
 
-              {/* Tone selector */}
-              <fieldset
-                style={{
-                  border: "none",
-                  margin: "var(--space-0)",
-                  padding: "var(--space-0)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "var(--space-2)",
-                }}
-              >
-                <legend
-                  className="type-label-medium"
-                  style={{ padding: "var(--space-0)", marginBottom: "var(--space-2)" }}
-                >
-                  Speaking tone
-                </legend>
-                <div
-                  role="radiogroup"
-                  aria-label="Speaking tone"
-                  style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    gap: "var(--space-2)",
-                  }}
-                >
-                  {TONE_OPTIONS.map((option) => {
-                    const selected = draftTone === option.value;
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        disabled={saving}
-                        className="chip-hit"
-                        onClick={() => setDraftTone(option.value)}
-                      >
-                        <span
-                          className="chip-visual"
-                          style={{
-                            backgroundColor: selected
-                              ? "var(--color-primary-container)"
-                              : "var(--color-surface-container-lowest)",
-                            borderColor: selected ? "transparent" : "var(--color-outline)",
-                            color: selected
-                              ? "var(--color-on-primary-container)"
-                              : "var(--color-on-surface)",
-                            fontWeight: selected ? 600 : 500,
-                          }}
-                        >
-                          {selected ? (
-                            <Check size={16} strokeWidth={1.75} aria-hidden="true" />
-                          ) : null}
-                          {option.label}
-                        </span>
-                      </button>
-                    );
-                  })}
+              {/* Sliding Segmented Control for speaking tone */}
+              <div className="stack-2">
+                <span className="type-label-medium">Speaking tone</span>
+                <div>
+                  <SegmentedControl
+                    label="Speaking tone"
+                    options={TONE_OPTIONS.map(({ value, label }) => ({ value, label }))}
+                    value={draftTone}
+                    onChange={setDraftTone}
+                    disabled={saving}
+                    fullWidth
+                  />
                 </div>
-                <p
-                  className="type-body-small"
-                  style={{
-                    margin: "var(--space-0)",
-                    color: "var(--color-on-surface-variant)",
-                  }}
-                >
+                <p className="type-body-small m0 muted">
                   {TONE_OPTIONS.find((opt) => opt.value === draftTone)?.hint}
                 </p>
-              </fieldset>
+              </div>
 
               {/* Dynamic speaker dropdown */}
-              <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
+              <div className="stack-2">
                 <label htmlFor={speakerId} className="type-label-medium">
                   Read-aloud voice
-                  {loadingSpeakers ? " (loading...)" : ""}
+                  {loadingSpeakers ? " (loading…)" : ""}
                 </label>
                 <select
                   id={speakerId}
@@ -935,9 +802,8 @@ export function ProfilesView({
                 </select>
                 {showFallbackNote ? (
                   <p
-                    className="type-body-small"
+                    className="type-body-small m0"
                     style={{
-                      margin: "var(--space-0)",
                       display: "flex",
                       alignItems: "flex-start",
                       gap: "var(--space-2)",
@@ -948,7 +814,7 @@ export function ProfilesView({
                       size={16}
                       strokeWidth={1.75}
                       aria-hidden="true"
-                      style={{ flexShrink: 0, marginTop: "var(--space-0)" }}
+                      style={{ flexShrink: 0 }}
                     />
                     <span>
                       Native {selectedLangInfo?.name ?? "language"} voices are not listed in the current speech catalog yet. Using a verified fallback voice persona.
@@ -957,14 +823,7 @@ export function ProfilesView({
                 ) : null}
               </div>
 
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  gap: "var(--space-3)",
-                }}
-              >
+              <div className="row-wrap" style={{ gap: "var(--space-3)" }}>
                 <button
                   type="submit"
                   className="m3-btn m3-btn-primary"
@@ -974,7 +833,7 @@ export function ProfilesView({
                   {saving ? (
                     <>
                       <Loader2 size={20} strokeWidth={1.75} className="spinner" aria-hidden="true" />
-                      <span>{isCreating ? "Creating..." : "Saving..."}</span>
+                      <span>{isCreating ? "Creating…" : "Saving…"}</span>
                     </>
                   ) : (
                     <span>{isCreating ? "Create profile" : "Save changes"}</span>
@@ -1005,54 +864,29 @@ export function ProfilesView({
               </div>
             </form>
 
-            {/* Memory snippets (only when editing an existing profile) */}
+            {/* Memory notes */}
             {!isCreating && selectedProfile ? (
               <>
                 <section
                   aria-labelledby="memory-heading"
+                  className="stack-4"
                   style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "var(--space-4)",
                     paddingTop: "var(--space-6)",
                     borderTop: "1px solid var(--color-outline-variant)",
                   }}
                 >
-                  <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-1)" }}>
+                  <div className="stack-1">
                     <h3
                       id="memory-heading"
-                      className="type-title-medium"
-                      style={{
-                        margin: "var(--space-0)",
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "var(--space-2)",
-                      }}
+                      className="type-title-medium m0 row-wrap"
                     >
-                      <Bookmark
-                        size={16}
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                        style={{ color: "var(--color-primary)" }}
-                      />
+                      <Bookmark size={16} strokeWidth={1.75} aria-hidden="true" className="accent-ink" />
                       <span>Memory notes</span>
-                      <span
-                        className="type-body-small tabular-nums"
-                        style={{
-                          color: "var(--color-on-surface-variant)",
-                          fontWeight: 400,
-                        }}
-                      >
+                      <span className="type-body-small tabular-nums muted" style={{ fontWeight: 400 }}>
                         ({selectedProfile.memory_snippets.length})
                       </span>
                     </h3>
-                    <p
-                      className="type-body-small"
-                      style={{
-                        margin: "var(--space-0)",
-                        color: "var(--color-on-surface-variant)",
-                      }}
-                    >
+                    <p className="type-body-small m0 muted">
                       Short facts remembered for {selectedProfile.display_name} and passed into call card generation.
                     </p>
                   </div>
@@ -1066,15 +900,7 @@ export function ProfilesView({
                       gap: "var(--space-2)",
                     }}
                   >
-                    <div
-                      style={{
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: "var(--space-2)",
-                        flex: "1 1 14rem",
-                        minWidth: 0,
-                      }}
-                    >
+                    <div className="stack-2" style={{ flex: "1 1 14rem", minWidth: 0 }}>
                       <label htmlFor={memoryInputId} className="type-label-medium">
                         Add a memory note
                       </label>
@@ -1109,23 +935,14 @@ export function ProfilesView({
 
                   <div aria-live="polite">
                     {memoryNotice ? (
-                      <Banner
-                        tone={memoryNotice.tone}
-                        onDismiss={() => setMemoryNotice(null)}
-                      >
+                      <Banner tone={memoryNotice.tone} onDismiss={() => setMemoryNotice(null)}>
                         {memoryNotice.text}
                       </Banner>
                     ) : null}
                   </div>
 
                   {selectedProfile.memory_snippets.length === 0 ? (
-                    <p
-                      className="type-body-small"
-                      style={{
-                        margin: "var(--space-0)",
-                        color: "var(--color-on-surface-variant)",
-                      }}
-                    >
+                    <p className="type-body-small m0 muted">
                       No memory notes saved yet. Add a preference such as best call time or an upcoming appointment.
                     </p>
                   ) : (
@@ -1149,22 +966,11 @@ export function ProfilesView({
                             }}
                           >
                             <div style={{ minWidth: 0 }}>
-                              <p
-                                className="type-body-medium"
-                                lang={detected}
-                                style={{ margin: "var(--space-0)" }}
-                              >
+                              <p className="type-body-medium m0" lang={detected}>
                                 {snippet.text}
                               </p>
                               {snippet.created_at ? (
-                                <p
-                                  className="type-body-small"
-                                  style={{
-                                    margin: "var(--space-0)",
-                                    marginTop: "var(--space-1)",
-                                    color: "var(--color-on-surface-variant)",
-                                  }}
-                                >
+                                <p className="type-body-small m0 muted" style={{ marginTop: "var(--space-1)" }}>
                                   {formatShortDate(snippet.created_at)}
                                 </p>
                               ) : null}
@@ -1172,19 +978,13 @@ export function ProfilesView({
 
                             <button
                               type="button"
-                              className="m3-icon-btn"
+                              className="m3-icon-btn muted"
                               disabled={busy}
                               aria-label={`Delete memory note: ${snippet.text}`}
                               onClick={() => handleDeleteMemory(snippet.id)}
-                              style={{ color: "var(--color-on-surface-variant)" }}
                             >
                               {busy ? (
-                                <Loader2
-                                  size={20}
-                                  strokeWidth={1.75}
-                                  className="spinner"
-                                  aria-hidden="true"
-                                />
+                                <Loader2 size={20} strokeWidth={1.75} className="spinner" aria-hidden="true" />
                               ) : (
                                 <Trash2 size={20} strokeWidth={1.75} aria-hidden="true" />
                               )}
@@ -1196,39 +996,25 @@ export function ProfilesView({
                   )}
                 </section>
 
-                {/* Delete profile section */}
+                {/* Delete profile zone */}
                 <section
                   aria-label="Remove profile"
+                  className="row-between"
                   style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "var(--space-3)",
                     paddingTop: "var(--space-6)",
                     borderTop: "1px solid var(--color-outline-variant)",
                   }}
                 >
-                  <p
-                    className="type-body-small"
-                    style={{
-                      margin: "var(--space-0)",
-                      color: "var(--color-on-surface-variant)",
-                    }}
-                  >
+                  <p className="type-body-small m0 muted">
                     Deleting removes all notes, open items, call cards, and debriefs for {selectedProfile.display_name}.
                   </p>
                   <button
                     ref={deleteTriggerRef}
                     type="button"
-                    className="m3-btn m3-btn-outlined"
+                    className="m3-btn m3-btn-danger-outline"
                     onClick={() => {
                       setDeleteError(null);
                       setConfirmDeleteOpen(true);
-                    }}
-                    style={{
-                      color: "var(--color-error)",
-                      borderColor: "var(--color-error)",
                     }}
                   >
                     <Trash2 size={20} strokeWidth={1.75} aria-hidden="true" />
@@ -1258,20 +1044,10 @@ export function ProfilesView({
             aria-labelledby={deleteTitleId}
             className="modal-panel"
           >
-            <h2
-              id={deleteTitleId}
-              className="type-title-large"
-              style={{ margin: "var(--space-0)" }}
-            >
+            <h2 id={deleteTitleId} className="type-title-large m0">
               Delete {selectedProfile.display_name}?
             </h2>
-            <p
-              className="type-body-medium"
-              style={{
-                margin: "var(--space-0)",
-                color: "var(--color-on-surface-variant)",
-              }}
-            >
+            <p className="type-body-medium m0 muted">
               This permanently removes this profile along with its saved voice notes, open items, call cards, debriefs, and memory notes. This action cannot be undone.
             </p>
 
@@ -1279,14 +1055,7 @@ export function ProfilesView({
               <Banner tone="error">{deleteError}</Banner>
             ) : null}
 
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                justifyContent: "flex-end",
-                gap: "var(--space-2)",
-              }}
-            >
+            <div className="row-wrap" style={{ justifyContent: "flex-end" }}>
               <button
                 ref={cancelDeleteBtnRef}
                 type="button"
@@ -1306,7 +1075,7 @@ export function ProfilesView({
                 {deletingProfile ? (
                   <>
                     <Loader2 size={20} strokeWidth={1.75} className="spinner" aria-hidden="true" />
-                    <span>Deleting...</span>
+                    <span>Deleting…</span>
                   </>
                 ) : (
                   <span>Delete profile</span>
