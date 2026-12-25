@@ -1,5 +1,6 @@
 export type ItemKind = "follow_up" | "share_update" | "question" | "doc_check";
 export type ItemStatus = "open" | "resolved" | "deferred";
+export type TonePref = "warm_respectful" | "casual" | "concise";
 
 export interface HealthResponse {
   status: string;
@@ -11,13 +12,51 @@ export interface HealthResponse {
   tts_model_label?: string;
 }
 
+export interface SpeakerOption {
+  id: string;
+  label: string;
+  style?: string;
+  language_code?: string;
+  is_fallback?: boolean;
+}
+
+export interface SpeakersResponse {
+  speakers: SpeakerOption[];
+  tts_provider: string;
+  model_label: string;
+  language_code?: string;
+  has_native_speakers?: boolean;
+}
+
+export interface LanguageInfo {
+  code: string;
+  name: string;
+  native_name: string;
+  mix_label: string;
+  tone_note?: string;
+  default_speaker: string;
+  has_native_speakers: boolean;
+  speakers: SpeakerOption[];
+}
+
+export interface MemorySnippet {
+  id: string;
+  text: string;
+  created_at: string;
+  source_ref?: string;
+}
+
 export interface FamilyProfile {
   id: string;
   display_name: string;
   relationship: string;
   language_code: string;
-  tone_pref: string;
+  language_name?: string;
+  native_name?: string;
+  tone_pref: TonePref | string;
   preferred_speaker: string;
+  memory_snippets: MemorySnippet[];
+  memory_count: number;
   last_call_at: string | null;
   open_item_count?: number;
   is_sample?: boolean | number;
@@ -25,16 +64,20 @@ export interface FamilyProfile {
   updated_at?: string;
 }
 
-export interface SpeakerOption {
-  id: string;
-  label: string;
-  style?: string;
+export interface CreateProfileInput {
+  display_name: string;
+  relationship?: string;
+  language_code: string;
+  tone_pref: TonePref;
+  preferred_speaker?: string;
 }
 
-export interface SpeakersResponse {
-  speakers: (string | SpeakerOption)[];
-  tts_provider: string;
-  model_label: string;
+export interface UpdateProfileInput {
+  display_name?: string;
+  relationship?: string;
+  language_code?: string;
+  tone_pref?: TonePref;
+  preferred_speaker?: string;
 }
 
 export interface VoiceNote {
@@ -58,7 +101,9 @@ export interface VoiceNoteCreateResponse {
 export interface OpenItem {
   id: string;
   profile_id: string;
+  language_code?: string | null;
   title_en: string;
+  title_local: string | null;
   title_te: string | null;
   item_kind: ItemKind;
   status: ItemStatus;
@@ -72,6 +117,7 @@ export interface OpenItem {
 
 export interface CallCardOpener {
   en: string;
+  local: string;
   te: string;
   open_item_id?: string | null;
 }
@@ -79,9 +125,11 @@ export interface CallCardOpener {
 export interface CallCard {
   id: string;
   profile_id: string;
+  language_code?: string | null;
   title: string;
   openers: CallCardOpener[];
   script_en: string;
+  script_local: string;
   script_te: string;
   translation_model: string | null;
   tts_model: string | null;
@@ -107,7 +155,9 @@ export interface ReadAloudResponse {
 export interface Debrief {
   id: string;
   profile_id: string;
+  language_code?: string | null;
   summary_en: string;
+  summary_local: string | null;
   summary_te: string | null;
   resolved_item_ids: string[];
   created_item_ids: string[];

@@ -1,13 +1,13 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Noto Sans", "Noto Sans Telugu", system-ui, -apple-system, sans-serif;
+  --font-sans: "Noto Sans", "Noto Sans Telugu", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Bengali", "Noto Sans Gujarati", "Noto Sans Gurmukhi", "Noto Sans Oriya", system-ui, -apple-system, sans-serif;
   --font-mono: "Noto Sans Mono", ui-monospace, "Cascadia Mono", monospace;
 }
 
 :root {
   /* Fonts */
-  --font-sans: "Noto Sans", "Noto Sans Telugu", system-ui, -apple-system, sans-serif;
+  --font-sans: "Noto Sans", "Noto Sans Telugu", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Bengali", "Noto Sans Gujarati", "Noto Sans Gurmukhi", "Noto Sans Oriya", system-ui, -apple-system, sans-serif;
   --font-mono: "Noto Sans Mono", ui-monospace, "Cascadia Mono", monospace;
 
   /* Spacing — single 4px base unit */
@@ -294,43 +294,80 @@ textarea {
   letter-spacing: 0.02em;
 }
 
-/* Indic / Telugu script clearance (+4px line-height step) */
-[lang="te"],
+/* Indic script font routing + clearance (+4px line-height step) */
+[lang]:not([lang^="en"]),
 .indic-text {
+  font-family: var(--font-sans);
+}
+
+[lang="te"] {
   font-family: "Noto Sans Telugu", "Noto Sans", system-ui, sans-serif;
 }
 
-.type-body-large[lang="te"],
+[lang="hi"],
+[lang="mr"] {
+  font-family: "Noto Sans Devanagari", "Noto Sans", system-ui, sans-serif;
+}
+
+[lang="ta"] {
+  font-family: "Noto Sans Tamil", "Noto Sans", system-ui, sans-serif;
+}
+
+[lang="kn"] {
+  font-family: "Noto Sans Kannada", "Noto Sans", system-ui, sans-serif;
+}
+
+[lang="ml"] {
+  font-family: "Noto Sans Malayalam", "Noto Sans", system-ui, sans-serif;
+}
+
+[lang="bn"] {
+  font-family: "Noto Sans Bengali", "Noto Sans", system-ui, sans-serif;
+}
+
+[lang="gu"] {
+  font-family: "Noto Sans Gujarati", "Noto Sans", system-ui, sans-serif;
+}
+
+[lang="pa"] {
+  font-family: "Noto Sans Gurmukhi", "Noto Sans", system-ui, sans-serif;
+}
+
+[lang="or"],
+[lang="od"] {
+  font-family: "Noto Sans Oriya", "Noto Sans", system-ui, sans-serif;
+}
+
+.type-body-large[lang]:not([lang^="en"]),
 .type-body-large.indic-text,
-[lang="te"].type-body-large {
+[lang]:not([lang^="en"]).type-body-large {
   line-height: 1.75rem; /* 28px on 16px */
 }
 
-.type-body-medium[lang="te"],
+.type-body-medium[lang]:not([lang^="en"]),
 .type-body-medium.indic-text,
-[lang="te"].type-body-medium {
+[lang]:not([lang^="en"]).type-body-medium {
   line-height: 1.5rem; /* 24px on 14px */
 }
 
-.type-body-small[lang="te"],
+.type-body-small[lang]:not([lang^="en"]),
 .type-body-small.indic-text,
-[lang="te"].type-body-small {
+[lang]:not([lang^="en"]).type-body-small {
   line-height: 1.25rem; /* 20px on 12px */
 }
 
-.type-title-large[lang="te"],
-[lang="te"].type-title-large {
+.type-title-large[lang]:not([lang^="en"]),
+[lang]:not([lang^="en"]).type-title-large {
   line-height: 2rem; /* 32px on 22px */
 }
 
-.type-title-medium[lang="te"],
-[lang="te"].type-title-medium {
+.type-title-medium[lang]:not([lang^="en"]),
+[lang]:not([lang^="en"]).type-title-medium {
   line-height: 1.75rem; /* 28px on 16px */
 }
 
-textarea[lang="te"],
-input[lang="te"] {
-  font-family: "Noto Sans Telugu", "Noto Sans", system-ui, sans-serif;
+textarea[lang]:not([lang^="en"]),
+input[lang]:not([lang^="en"]) {
   line-height: 1.75rem; /* 28px on 16px */
 }
 
@@ -937,6 +974,172 @@ input[lang="te"] {
   .call-card-rail {
     padding: var(--space-6);
   }
+}
+
+/* Profiles workspace grid — single pane mobile, 2-pane >=840px */
+.profiles-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-8);
+  align-items: start;
+}
+
+@media (min-width: 840px) {
+  .profiles-grid {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: var(--space-6);
+  }
+
+  .profile-detail-well {
+    position: sticky;
+    top: calc(var(--size-topbar) + var(--space-6));
+  }
+}
+
+@media (min-width: 1200px) {
+  .profiles-grid {
+    gap: var(--space-8);
+  }
+}
+
+.profile-detail-well {
+  background-color: var(--color-surface-container-low);
+  border-radius: var(--radius-md);
+  padding: var(--space-5);
+}
+
+@media (min-width: 600px) {
+  .profile-detail-well {
+    padding: var(--space-6);
+  }
+}
+
+.roster-row-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--size-touch-min);
+  padding: var(--space-4) var(--space-3);
+  border: none;
+  border-radius: var(--radius-none);
+  background-color: transparent;
+  color: var(--color-on-surface);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.roster-row-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+@media (hover: hover) {
+  .roster-row-btn:hover::after {
+    opacity: 0.08;
+  }
+}
+
+.roster-row-btn:active::after {
+  opacity: 0.1;
+}
+
+.roster-row-btn[aria-current="true"] {
+  background-color: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+}
+
+.roster-row-btn[aria-current="true"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: var(--space-2);
+  bottom: var(--space-2);
+  width: 3px;
+  border-radius: var(--radius-xs);
+  background-color: var(--color-primary);
+}
+
+/* Modal dialog backdrop & panel */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background-color: var(--color-scrim);
+}
+
+.modal-panel {
+  width: 100%;
+  max-width: 30rem;
+  background-color: var(--color-surface-container-lowest);
+  border: 1px solid var(--color-outline-variant);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  padding: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.sidebar-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  align-items: center;
+}
+
+@media (min-width: 1200px) {
+  .sidebar-nav-list {
+    align-items: stretch;
+  }
+}
+
+.sidebar-nav-item {
+  border: none;
+  background-color: transparent;
+  color: var(--color-on-surface-variant);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.sidebar-nav-item::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-color: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+
+@media (hover: hover) {
+  .sidebar-nav-item:not(.sidebar-nav-item-active):hover::after {
+    opacity: 0.08;
+  }
+}
+
+.sidebar-nav-item:active::after {
+  opacity: 0.1;
+}
+
+.sidebar-nav-item-active {
+  background-color: var(--color-primary-container);
+  color: var(--color-on-primary-container);
 }
 
 /* Reduced motion */

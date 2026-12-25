@@ -5,6 +5,13 @@ from __future__ import annotations
 import base64
 import time
 
+from backend.languages import (
+    get_language,
+    get_speaker_ids_for_language,
+    get_speaker_meta,
+    validate_language_code,
+    validate_speaker_for_language,
+)
 from backend.sarvam.client import get_sarvam_client
 from backend.sarvam.tts_provider import (
     SUPPORTED_CODECS,
@@ -36,28 +43,29 @@ class PublicTTSProvider:
         if not text:
             raise ValueError("TTS request text must not be empty.")
 
+        language_code = validate_language_code(request.language_code)
+        lang_info = get_language(language_code)
         speaker = (request.speaker or "").strip()
         if not speaker:
+            allowed_str = ", ".join(get_speaker_ids_for_language(language_code))
             raise ValueError(
-                "TTS speaker must not be empty. Verified Telugu speakers: "
-                + ", ".join(VERIFIED_PUBLIC_TE_SPEAKERS)
+                f"TTS speaker must not be empty. Verified speakers for {language_code}: "
+                + allowed_str
             )
-        if (
-            request.language_code == "te-IN"
-            and not self._allow_unlisted_speakers
-            and speaker not in VERIFIED_PUBLIC_TE_SPEAKERS
-        ):
-            raise ValueError(
-                f"Speaker {speaker!r} is not in VERIFIED_PUBLIC_TE_SPEAKERS "
-                f"{VERIFIED_PUBLIC_TE_SPEAKERS}. Pass allow_unlisted_speakers=True "
-                "to PublicTTSProvider to override explicitly."
-            )
+        if not self._allow_unlisted_speakers:
+            validate_speaker_for_language(speaker, language_code)
 
         codec = validate_codec_and_sample_rate(
             request.output_audio_codec, request.speech_sample_rate
         )
         chunks = split_text_for_tts(text, max_chars=PUBLIC_TTS_MAX_CHARS)
         warnings: list[str] = []
+        speaker_meta = get_speaker_meta(speaker, language_code)
+        if speaker_meta and speaker_meta.get("is_fallback"):
+            warnings.append(
+                f"No native {lang_info['name']} speaker persona exists in SDK 0.1.52; "
+                f"using cross-lingual fallback voice '{speaker}'."
+            )
         if request.emotion_tag:
             warnings.append(
                 "emotion_tag is not supported on bulbul:v4-flash and was ignored."
@@ -71,7 +79,7 @@ class PublicTTSProvider:
         for chunk in chunks:
             kwargs: dict[str, object] = {
                 "text": chunk,
-                "language_code": request.language_code,
+                "language_code": language_code,
                 "model": PUBLIC_TTS_MODEL,
                 "speaker": speaker,
                 "output_audio_codec": codec,

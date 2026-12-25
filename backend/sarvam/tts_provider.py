@@ -14,13 +14,9 @@ from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from backend.config import get_settings
+from backend.languages import get_speaker_ids_for_language
 
-VERIFIED_PUBLIC_TE_SPEAKERS: tuple[str, ...] = (
-    "kavitha_te_conversation",
-    "kavitha_te_narration",
-    "pooja_te_conversation",
-    "tarun_te_narration",
-)
+VERIFIED_PUBLIC_TE_SPEAKERS: tuple[str, ...] = get_speaker_ids_for_language("te-IN")
 
 SUPPORTED_CODECS: dict[str, str] = {
     "mp3": "audio/mpeg",

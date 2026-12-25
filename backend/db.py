@@ -11,7 +11,7 @@ from typing import Iterator
 from backend.config import REPO_ROOT, get_settings
 
 DEFAULT_PROFILE_ID = "00000000-0000-4000-8000-000000000001"
-CURRENT_SCHEMA_VERSION = 1
+CURRENT_SCHEMA_VERSION = 2
 
 
 def utc_now_iso() -> str:
@@ -160,6 +160,17 @@ def _apply_v1(conn: sqlite3.Connection) -> None:
     )
 
 
+def _apply_v2(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_family_profiles_name ON family_profiles(display_name);"
+    )
+    now = utc_now_iso()
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+        (2, now),
+    )
+
+
 def _seed_default_profile(conn: sqlite3.Connection) -> None:
     row = conn.execute("SELECT id FROM family_profiles LIMIT 1").fetchone()
     if row is not None:
@@ -207,6 +218,9 @@ def init_db(db_path: Path | str | None = None) -> int:
         version = get_schema_version(conn)
         if version < 1:
             _apply_v1(conn)
+            conn.commit()
+        if version < 2:
+            _apply_v2(conn)
             conn.commit()
         _seed_default_profile(conn)
         conn.commit()

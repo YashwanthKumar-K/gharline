@@ -9,6 +9,7 @@ from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel, Field, ValidationError
 
+from backend.languages import get_language, has_target_script
 from backend.sarvam.client import get_sarvam_client
 from backend.telemetry import estimate_llm_inr
 
@@ -19,7 +20,6 @@ ItemKind = Literal["follow_up", "share_update", "question", "doc_check"]
 
 _T = TypeVar("_T", bound=BaseModel)
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
-_TELUGU_CHAR_RE = re.compile(r"[\u0C00-\u0C7F]")
 
 
 class ExtractedOpenItem(BaseModel):
@@ -278,7 +278,41 @@ def _call_structured_json(
 
 
 def has_telugu_script(text: str) -> bool:
-    return bool(_TELUGU_CHAR_RE.search(text or ""))
+    """Backwards-compatible helper checking for Telugu script characters."""
+    return has_target_script(text, "te-IN")
+
+
+def _language_context(profile: dict[str, Any] | None) -> dict[str, str]:
+    raw_code = ((profile or {}).get("language_code") or "te-IN").strip() or "te-IN"
+    lang = get_language(raw_code)
+    return {
+        "code": lang["code"],
+        "name": lang["name"],
+        "native_name": lang["native_name"],
+        "script_name": lang["script_name"],
+        "mix_label": lang["mix_label"],
+        "tone_note": lang["tone_note"],
+    }
+
+
+def _extract_memory_texts(profile: dict[str, Any]) -> list[str]:
+    raw = profile.get("memory_snippets")
+    if raw is None and profile.get("memory_snippets_json"):
+        try:
+            raw = json.loads(profile["memory_snippets_json"])
+        except (TypeError, json.JSONDecodeError):
+            raw = []
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for entry in raw:
+        if isinstance(entry, dict):
+            text = str(entry.get("text") or "").strip()
+        else:
+            text = str(entry or "").strip()
+        if text:
+            out.append(text)
+    return out
 
 
 def _format_open_items_text(open_items: list[dict[str, Any]]) -> str:
@@ -286,15 +320,24 @@ def _format_open_items_text(open_items: list[dict[str, Any]]) -> str:
         return "(none)"
     lines: list[str] = []
     for item in open_items:
+        local_title = item.get("title_local") or item.get("title_te") or "null"
         parts = [
             f"id={item.get('id') or 'none'}",
             f"title_en={item.get('title_en') or ''}",
-            f"title_te={item.get('title_te') or 'null'}",
+            f"title_local={local_title}",
             f"item_kind={item.get('item_kind') or 'follow_up'}",
             f"due_hint={item.get('due_hint') or 'null'}",
         ]
         lines.append("- " + " | ".join(parts))
     return "\n".join(lines)
+
+
+def _tone_instruction(tone_pref: str) -> str:
+    if tone_pref == "casual":
+        return "Tone style: casual, relaxed, and warm, like a close everyday chat."
+    if tone_pref == "concise":
+        return "Tone style: concise, clear, and polite; keep sentences short and direct."
+    return "Tone style: warm and respectful, suited for speaking thoughtfully with family."
 
 
 def extract_moments_and_items(
@@ -304,23 +347,40 @@ def extract_moments_and_items(
     usage_out: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Extract life moments and actionable open items from a voice/text note."""
-    name = profile.get("display_name") or "Amma"
+    name = profile.get("display_name") or "Family member"
     relationship = profile.get("relationship") or "Family member"
     tone_pref = profile.get("tone_pref") or "warm_respectful"
+    lang = _language_context(profile)
+
+    if lang["code"] == "en-IN":
+        local_title_rule = (
+            "- title_te: repeat a natural, warm Indian English phrasing matching the tone (for schema "
+            "compatibility this JSON key stores the profile's target-language text), or null if unclear."
+        )
+        local_placeholder = "warm English phrasing"
+    else:
+        local_title_rule = (
+            f"- title_te: natural spoken {lang['name']} ({lang['native_name']}) in {lang['script_name']} script "
+            f"(for schema compatibility this JSON key stores {lang['name']} text, NOT Telugu unless language is Telugu), "
+            "or null if unclear."
+        )
+        local_placeholder = f"short {lang['name']} phrase in {lang['script_name']} script"
 
     example_json = (
         '{"moments":["short moment"],"open_items":'
-        '[{"title_en":"concise task","title_te":"తెలుగు వాక్యం","item_kind":"follow_up","due_hint":"This Sunday"}]}'
+        f'[{{"title_en":"concise task","title_te":"{local_placeholder}","item_kind":"follow_up","due_hint":"This Sunday"}}]}}'
     )
     system_prompt = (
         "You extract concise life moments and actionable call-prep open items from a student's "
-        "messy note (Telugu, Tenglish, or English) about talking to family.\n"
-        f"Family member: {name} ({relationship}), tone: {tone_pref}.\n"
+        f"note (which may be in {lang['name']}, {lang['mix_label']}, or English) about talking to family.\n"
+        f"Family member: {name} ({relationship}). Target language: {lang['name']} ({lang['native_name']}, {lang['code']}).\n"
+        f"{_tone_instruction(tone_pref)}\n"
+        f"{lang['tone_note']}\n"
         "Rules:\n"
         "- moments: 0 to 4 short factual life moments worth remembering or sharing.\n"
         "- open_items: 0 to 6 concrete things to ask, follow up on, share, or verify on the next call.\n"
         "- title_en: concise natural English (<=12 words).\n"
-        "- title_te: natural spoken Telugu in Telugu script (matching warm respectful tone), or null if unclear.\n"
+        f"{local_title_rule}\n"
         "- item_kind: one of follow_up, share_update, question, doc_check.\n"
         "- due_hint: short timing hint mentioned in the note (e.g. 'This Sunday'), else null.\n"
         "- Never invent facts not grounded in the note.\n"
@@ -349,38 +409,85 @@ def generate_call_card(
     *,
     usage_out: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Generate a warm, respectful Telugu pre-call briefing card (NOT a postcard)."""
-    name = profile.get("display_name") or "Amma"
-    relationship = profile.get("relationship") or "Mother"
+    """Generate a warm, first-person pre-call briefing card in the profile's language."""
+    name = profile.get("display_name") or "Family member"
+    relationship = profile.get("relationship") or "Family member"
     tone_pref = profile.get("tone_pref") or "warm_respectful"
+    last_call_at = profile.get("last_call_at")
+    memories = _extract_memory_texts(profile)
+    lang = _language_context(profile)
+
+    if lang["code"] == "en-IN":
+        opener_local_rule = (
+            "Each opener has en (natural English), te (warm spoken Indian English for schema compatibility; "
+            "this JSON key stores the profile's target language), and open_item_id (matching item id when applicable, else null)."
+        )
+        script_local_rule = (
+            "- script_te: warm, everyday spoken Indian English (2-5 short sentences, <=700 chars) "
+            "read aloud before calling. For schema compatibility this JSON key stores the profile's target language."
+        )
+        local_opener_ph = "warm spoken opener in English"
+        local_script_ph = "short spoken English call script"
+    else:
+        opener_local_rule = (
+            f"Each opener has en (English), te (natural spoken {lang['name']} [{lang['native_name']}] "
+            f"in {lang['script_name']} script; for schema compatibility this JSON key stores {lang['name']} text, "
+            f"NOT Telugu unless the target language is te-IN), and open_item_id (matching item id when applicable, else null)."
+        )
+        script_local_rule = (
+            f"- script_te: natural, everyday spoken {lang['name']} ({lang['native_name']}) in {lang['script_name']} script "
+            "(2-5 short sentences, <=700 chars) that sounds warm when read aloud before the call. "
+            f"For schema compatibility this JSON key stores {lang['name']} text, NOT Telugu unless the target language is te-IN."
+        )
+        local_opener_ph = f"first-person spoken {lang['name']} line in {lang['script_name']} script"
+        local_script_ph = f"short first-person {lang['name']} script in {lang['script_name']} script"
 
     example_json = (
-        '{"title":"Sunday call prep with Amma","openers":'
-        '[{"en":"English opener","te":"తెలుగు వాక్యం","open_item_id":null}],'
-        '"script_en":"Short English briefing","script_te":"తెలుగు మాట్లాడే స్క్రిప్ట్"}'
+        f'{{"title":"Sunday call prep with {name}","openers":'
+        f'[{{"en":"{name}, I wanted to check how you are doing.","te":"{local_opener_ph}","open_item_id":null}}],'
+        f'"script_en":"Short English briefing","script_te":"{local_script_ph}"}}'
     )
     system_prompt = (
         "You prepare a short, calm, private pre-call briefing card for a student living away from home "
         "before they phone their family member.\n"
-        f"Calling: {name} ({relationship}). Tone preference: {tone_pref}.\n"
+        f"Calling: {name} ({relationship}). Target language: {lang['name']} ({lang['native_name']}, {lang['code']}).\n"
+        f"{_tone_instruction(tone_pref)}\n"
+        f"{lang['tone_note']}\n"
         "This is a private pre-call speaking guide to read aloud, NOT a voice postcard, "
         "NOT a greeting card to send, and NOT an AI phone call.\n"
+        "CRITICAL PERSPECTIVE RULE:\n"
+        "- The CALLER (the student) is speaking TO the family member.\n"
+        f"- EVERY opener (`en` and `te`) and `script_te` MUST be written strictly in first-person caller ('I') "
+        f"addressing {name} ('you' / respectful equivalent in {lang['name']}).\n"
+        f"- RIGHT example: \"{name}, I wanted to check if you took your BP tablets today.\" / \"I will call you this Sunday evening.\"\n"
+        "- WRONG example (NEVER reverse perspective!): \"What you mentioned about calling Sunday\" or speaking as if "
+        "the family member is the caller.\n"
         "Rules:\n"
-        "- title: brief English title (e.g. 'Sunday call prep with Amma'). Avoid spaced em-dashes.\n"
-        "- openers: exactly 3 warm, natural conversation openers grounded in the open items and moments. "
-        "Each has en (English), te (natural spoken Telugu in Telugu script using respectful phrasing like మీరు/అమ్మా), "
-        "and open_item_id (matching item id when applicable, else null).\n"
-        "- script_en: calm 2-4 sentence English briefing of what to cover on the call.\n"
-        "- script_te: natural, everyday spoken Telugu script (Telugu Unicode, 2-5 short sentences, <=700 chars) "
-        "that sounds warm when read aloud before the call. Avoid stiff formal bookish Telugu.\n"
-        "- Stick strictly to the supplied open items and moments; do not fabricate events.\n"
+        f"- title: brief English title (e.g. 'Sunday call prep with {name}'). Avoid spaced em-dashes.\n"
+        f"- openers: exactly 3 warm, natural conversation openers grounded in the open items, memories, and moments. {opener_local_rule}\n"
+        "- script_en: calm 2-4 sentence English briefing of what to say and ask on the call, in first-person caller voice.\n"
+        f"{script_local_rule}\n"
+        "- Weave any relevant saved family memory notes naturally (for example preferred calling times or recent health updates).\n"
+        "- Stick strictly to the supplied open items, memories, and moments; do not fabricate events.\n"
         f"Return ONLY a JSON object with exact keys: {example_json}"
     )
     moments_block = (
         "\n".join(f"- {m}" for m in moments[:8]) if moments[:8] else "(none)"
     )
+    memory_block = (
+        "\n".join(f"- {m}" for m in memories[:15]) if memories else "(none)"
+    )
+    last_call_line = (
+        f"Last call recorded at: {last_call_at}"
+        if last_call_at
+        else "Last call recorded at: none logged yet"
+    )
     user_prompt = (
-        f"Family member: {name} ({relationship}), tone preference: {tone_pref}\n\n"
+        f"Family member: {name} ({relationship})\n"
+        f"Target language: {lang['name']} ({lang['native_name']}, {lang['code']})\n"
+        f"Tone preference: {tone_pref}\n"
+        f"{last_call_line}\n\n"
+        f"Saved family memory notes:\n{memory_block}\n\n"
         f"Active open items:\n{_format_open_items_text(open_items)}\n\n"
         f"Recent moments:\n{moments_block}"
     )
@@ -393,7 +500,7 @@ def generate_call_card(
         model_cls=CallCardDraft,
         example_json=example_json,
         max_tokens=DEFAULT_MAX_TOKENS,
-        temperature=0.5,
+        temperature=0.45,
         usage_out=usage_out,
     )
     return result.model_dump()
@@ -403,30 +510,63 @@ def parse_debrief(
     debrief_text: str,
     open_items: list[dict[str, Any]],
     *,
+    profile: dict[str, Any] | None = None,
     usage_out: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Parse a post-call debrief to resolve discussed items and extract new follow-ups."""
+    prof = profile or {}
+    name = prof.get("display_name") or "Family member"
+    relationship = prof.get("relationship") or "Family member"
+    tone_pref = prof.get("tone_pref") or "warm_respectful"
+    lang = _language_context(prof)
+
+    if lang["code"] == "en-IN":
+        summary_local_rule = (
+            "- summary_te: concise 1-2 sentence warm Indian English summary "
+            "(for schema compatibility this JSON key stores the profile's target language)."
+        )
+        item_local_rule = (
+            "title_te in warm Indian English (for schema compatibility) or null"
+        )
+        local_sum_ph = "short English summary"
+        local_item_ph = "short English follow-up"
+    else:
+        summary_local_rule = (
+            f"- summary_te: concise 1-2 sentence natural spoken {lang['name']} ({lang['native_name']}) summary "
+            f"in {lang['script_name']} script (for schema compatibility this JSON key stores {lang['name']} text, "
+            "NOT Telugu unless the target language is te-IN)."
+        )
+        item_local_rule = (
+            f"title_te in {lang['name']} ({lang['script_name']} script, NOT Telugu unless te-IN) or null"
+        )
+        local_sum_ph = f"short {lang['name']} summary in {lang['script_name']} script"
+        local_item_ph = f"short {lang['name']} phrase in {lang['script_name']} script"
+
     example_json = (
         '{"summary_en":"1-2 sentence English summary",'
-        '"summary_te":"తెలుగు సారాంశం",'
+        f'"summary_te":"{local_sum_ph}",'
         '"resolved_item_ids":["matching-item-id"],'
-        '"new_open_items":[{"title_en":"follow-up","title_te":"తెలుగు వాక్యం","item_kind":"follow_up","due_hint":"Next Sunday"}]}'
+        f'"new_open_items":[{{"title_en":"follow-up","title_te":"{local_item_ph}","item_kind":"follow_up","due_hint":"Next Sunday"}}]}}'
     )
     system_prompt = (
-        "You parse a student's short post-call debrief (English, Telugu, or Tenglish) against "
-        "their existing open items.\n"
+        f"You parse a student's short post-call debrief about {name} ({relationship}) "
+        f"(note may be in English, {lang['name']}, or {lang['mix_label']}) against their existing open items.\n"
+        f"Target language: {lang['name']} ({lang['native_name']}, {lang['code']}).\n"
+        f"{_tone_instruction(tone_pref)}\n"
+        f"{lang['tone_note']}\n"
         "Rules:\n"
         "- summary_en: concise 1-2 sentence English summary of the call.\n"
-        "- summary_te: concise 1-2 sentence natural spoken Telugu summary (Telugu script).\n"
+        f"{summary_local_rule}\n"
         "- resolved_item_ids: ONLY include exact `id` values from the open items list that the debrief clearly confirms "
         "were discussed, answered, or completed. Do NOT invent IDs or guess.\n"
-        "- new_open_items: 0 to 5 genuinely new follow-ups, updates, questions, or document checks mentioned "
-        "for the next call (title_en, title_te in Telugu script or null, item_kind, due_hint or null).\n"
+        f"- new_open_items: 0 to 5 genuinely new follow-ups, updates, questions, or document checks mentioned "
+        f"for the next call (title_en, {item_local_rule}, item_kind, due_hint or null).\n"
         "- Output ONLY the JSON object with keys summary_en, summary_te, resolved_item_ids, new_open_items. "
         "Do NOT repeat the input fields.\n"
         f"Exact output format example: {example_json}"
     )
     user_prompt = (
+        f"Family member: {name} ({relationship}), target language: {lang['name']} ({lang['code']})\n\n"
         f"Existing open items:\n{_format_open_items_text(open_items)}\n\n"
         f"Post-call debrief note:\n{debrief_text.strip()}"
     )

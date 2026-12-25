@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
+from backend.languages import validate_language_code
 from backend.sarvam.client import get_sarvam_client
 from backend.sarvam.tts_provider import split_text_for_tts
 from backend.telemetry import estimate_translate_inr
@@ -36,7 +37,7 @@ def translate_text(
     target_language_code: str = "te-IN",
     mode: str = "modern-colloquial",
 ) -> TranslateResult:
-    """Translate text into Telugu/English using `mayura:v1` (<=1,000 chars per request).
+    """Translate text across the 11 verified Sarvam languages using `mayura:v1` (<=1,000 chars/req).
 
     For texts >1,000 chars:
     - Uses `sarvam-translate:v1` (<=2,000 chars, formal only, explicit source code)
@@ -47,6 +48,9 @@ def translate_text(
     if not cleaned:
         raise ValueError("Cannot translate empty text.")
 
+    validated_source = validate_language_code(source_language_code, allow_auto=True)
+    validated_target = validate_language_code(target_language_code)
+
     client = get_sarvam_client(timeout=60.0)
     started = time.perf_counter()
     request_ids: list[str] = []
@@ -55,14 +59,14 @@ def translate_text(
         len(cleaned) > MAYURA_MAX_CHARS
         and len(cleaned) <= SARVAM_TRANSLATE_MAX_CHARS
         and mode == "formal"
-        and source_language_code != "auto"
+        and validated_source != "auto"
     )
 
     if use_sarvam_translate:
         resp = client.text.translate(
             input=cleaned,
-            source_language_code=source_language_code,
-            target_language_code=target_language_code,
+            source_language_code=validated_source,
+            target_language_code=validated_target,
             model=SARVAM_TRANSLATE_MODEL,
             mode="formal",
             numerals_format="international",
@@ -74,7 +78,7 @@ def translate_text(
         model_used = SARVAM_TRANSLATE_MODEL
         mode_used = "formal"
         chunk_count = 1
-        resolved_source = getattr(resp, "source_language_code", source_language_code)
+        resolved_source = getattr(resp, "source_language_code", validated_source)
     else:
         chunks = (
             [cleaned]
@@ -82,12 +86,12 @@ def translate_text(
             else split_text_for_tts(cleaned, max_chars=950)
         )
         parts: list[str] = []
-        resolved_source = source_language_code
+        resolved_source = validated_source
         for chunk in chunks:
             resp = client.text.translate(
                 input=chunk,
-                source_language_code=source_language_code,
-                target_language_code=target_language_code,
+                source_language_code=validated_source,
+                target_language_code=validated_target,
                 model=MAYURA_MODEL,
                 mode=mode,
                 numerals_format="international",
@@ -108,7 +112,7 @@ def translate_text(
     return TranslateResult(
         translated_text=translated,
         source_language_code=resolved_source,
-        target_language_code=target_language_code,
+        target_language_code=validated_target,
         model=model_used,
         mode=mode_used,
         char_count=char_count,

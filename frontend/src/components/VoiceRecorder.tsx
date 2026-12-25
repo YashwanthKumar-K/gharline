@@ -5,6 +5,7 @@ import { Banner } from "./Banner";
 interface VoiceRecorderProps {
   idleLabel: string;
   uploadLabel?: string;
+  languageHint?: string;
   busy?: boolean;
   busyLabel?: string;
   disabled?: boolean;
@@ -41,6 +42,7 @@ function formatElapsed(seconds: number): string {
 export function VoiceRecorder({
   idleLabel,
   uploadLabel = "Upload audio",
+  languageHint,
   busy = false,
   busyLabel = "Processing audio...",
   disabled = false,
@@ -263,7 +265,8 @@ export function VoiceRecorder({
           color: "var(--color-on-surface-variant)",
         }}
       >
-        Short clips up to <span className="mono-data">{maxSeconds}s</span> (Telugu, Tenglish, or English).
+        Short clips up to <span className="mono-data">{maxSeconds}s</span>{" "}
+        ({languageHint || "code-mixed or English"}).
       </p>
 
       {autoStopped ? (

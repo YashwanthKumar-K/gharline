@@ -1,18 +1,39 @@
 # GharLine
 
-GharLine is a Telugu-first family coordination workspace built on Sarvam APIs to help families prepare for phone calls, capture what was decided, understand household paperwork, and follow through on open items.
+GharLine is a multilingual family coordination workspace built on Sarvam APIs to help families prepare for phone calls, capture what was decided, keep per-relative memory, and follow through on open items.
 
-## Day 1 Status
+## Current Status
 
-Repository skeleton and API smoke checks are live (`saaras:v4` STT check and TTS adapter checks). Layers 1–5 are rolling out sequentially.
+- **Layer 1 (Live):** Voice/text note -> open items -> call card read aloud (`bulbul:v4-flash` with disk caching) -> post-call debrief
+- **Layer 2 (Live):** Multi-person family profiles, memory snippets, and 11 major Indian languages
+
+Layers 3–5 remain on the roadmap.
+
+## Supported Languages (11 Major Sarvam Languages)
+
+| Code | Language | Native Name | Code-Mix Label | Curated TTS Voices |
+| --- | --- | --- | --- | --- |
+| `te-IN` | Telugu | తెలుగు | Tenglish | Native (`4` verified personas) |
+| `hi-IN` | Hindi | हिन्दी | Hinglish | Native (`6` curated personas) |
+| `ta-IN` | Tamil | தமிழ் | Tanglish | Native (`3` curated personas) |
+| `kn-IN` | Kannada | ಕನ್ನಡ | Kanglish | Native (`4` curated personas) |
+| `ml-IN` | Malayalam | മലയാളം | Manglish | Cross-lingual fallback (no native `_ml_` persona in SDK `0.1.52`) |
+| `bn-IN` | Bengali | বাংলা | Banglish | Native (`3` curated personas) |
+| `mr-IN` | Marathi | मराठी | Marathi + English | Native (`6` curated personas) |
+| `gu-IN` | Gujarati | ગુજરાતી | Gujlish | Native (`3` curated personas) |
+| `pa-IN` | Punjabi | ਪੰਜਾਬੀ | Punglish | Native (`4` curated personas) |
+| `od-IN` | Odia | ଓଡ଼ିଆ | Odia + English | Cross-lingual fallback (no native `_od_` persona in SDK `0.1.52`) |
+| `en-IN` | English (India) | English | Indian English | Native (`6` curated personas) |
+
+Note: Sarvam uses `od-IN` for Odia (not `or-IN`).
 
 ## Five-Layer Roadmap
 
-1. **Layer 1:** Voice note -> open items -> Telugu call card read aloud -> debrief
-2. **Layer 2:** Family profiles & memory
-3. **Layer 3:** Consented call recording -> speaker-separated transcript -> auto debrief
-4. **Layer 4:** Bill/notice explainer
-5. **Layer 5:** Installable PWA with honest `.ics` / Notification reminders
+1. **Layer 1:** Voice note -> open items -> call card read aloud -> debrief *(Live)*
+2. **Layer 2:** Family profiles, memory & 11 major Indian languages *(Live)*
+3. **Layer 3:** Consented call recording -> speaker-separated transcript -> auto debrief *(Planned)*
+4. **Layer 4:** Bill/notice explainer *(Planned)*
+5. **Layer 5:** Installable PWA with honest `.ics` / Notification reminders *(Planned)*
 
 ## Hard Exclusions
 

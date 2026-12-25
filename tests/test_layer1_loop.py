@@ -66,7 +66,7 @@ def test_health_profiles_and_speakers_labels(
     assert health.status_code == 200
     h = health.json()
     assert h["status"] == "ok"
-    assert h["db_schema_version"] == 1
+    assert h["db_schema_version"] == 2
     assert h["api_key_configured"] is True
     assert h["tts_provider"] == "public"
     assert h["tts_model_label"] == "bulbul:v4-flash"
@@ -425,7 +425,12 @@ def test_full_layer1_loop_cache_invalidation_debrief_and_telemetry(
             "script_te": "అమ్మా, నమస్కారం. ఈరోజు ఎలా ఉన్నారు? మీ BP మందులు సరిపోతున్నాయా అని అడగాలి.",
         }
 
-    def fake_parse_debrief(debrief_text: str, open_items: list[dict[str, Any]], usage_out=None):
+    def fake_parse_debrief(
+        debrief_text: str,
+        open_items: list[dict[str, Any]],
+        profile: dict[str, Any] | None = None,
+        usage_out=None,
+    ):
         if usage_out is not None:
             usage_out.update(
                 {

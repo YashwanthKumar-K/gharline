@@ -15,6 +15,7 @@ from backend.db import init_db
 from backend.routes.core_loop import get_audio_dir
 from backend.routes.core_loop import router as core_loop_router
 from backend.routes.health import router as health_router
+from backend.routes.profiles import router as profiles_router
 from backend.sarvam.llm import LLMOutputError
 
 logger = logging.getLogger("gharline")
@@ -29,8 +30,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="GharLine API",
-    version="0.1.0",
-    description="Telugu-first family call prep, read-aloud call cards, and post-call debriefs.",
+    version="0.2.0",
+    description="Multilingual family call prep, read-aloud call cards, profiles, memory, and post-call debriefs.",
     lifespan=lifespan,
 )
 
@@ -97,4 +98,5 @@ async def unhandled_exception_handler(
 
 
 app.include_router(health_router)
+app.include_router(profiles_router)
 app.include_router(core_loop_router)

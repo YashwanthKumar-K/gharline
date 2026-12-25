@@ -15,7 +15,15 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from backend.config import REPO_ROOT, get_settings
-from backend.db import DEFAULT_PROFILE_ID, get_db, utc_now_iso
+from backend.db import get_db, utc_now_iso
+from backend.languages import (
+    DEFAULT_LANGUAGE_CODE,
+    get_language,
+    get_speaker_meta,
+    has_target_script,
+    validate_language_code,
+    validate_speaker_for_language,
+)
 from backend.media import (
     MAX_REST_STT_BYTES,
     SUPPORTED_AUDIO_EXTENSIONS,
@@ -24,16 +32,15 @@ from backend.media import (
     validate_rest_audio,
 )
 from backend.routes.health import SAFE_BETA_LABEL
+from backend.routes.profiles import resolve_profile
 from backend.sarvam.llm import (
     extract_moments_and_items,
     generate_call_card,
-    has_telugu_script,
     parse_debrief,
 )
 from backend.sarvam.stt import transcribe_short_audio
 from backend.sarvam.translate import translate_text
 from backend.sarvam.tts_provider import (
-    VERIFIED_PUBLIC_TE_SPEAKERS,
     TTSRequest,
     get_tts_provider,
 )
@@ -48,33 +55,6 @@ ALLOWED_ITEM_KINDS: frozenset[str] = frozenset(
     {"follow_up", "share_update", "question", "doc_check"}
 )
 ALLOWED_ITEM_STATUSES: frozenset[str] = frozenset({"open", "resolved", "deferred"})
-
-_SPEAKER_META: dict[str, dict[str, str]] = {
-    "kavitha_te_conversation": {
-        "id": "kavitha_te_conversation",
-        "label": "Kavitha (Conversation)",
-        "style": "Warm, everyday dialogue",
-        "language_code": "te-IN",
-    },
-    "kavitha_te_narration": {
-        "id": "kavitha_te_narration",
-        "label": "Kavitha (Narration)",
-        "style": "Clear, steady reading",
-        "language_code": "te-IN",
-    },
-    "pooja_te_conversation": {
-        "id": "pooja_te_conversation",
-        "label": "Pooja (Conversation)",
-        "style": "Gentle, conversational",
-        "language_code": "te-IN",
-    },
-    "tarun_te_narration": {
-        "id": "tarun_te_narration",
-        "label": "Tarun (Narration)",
-        "style": "Calm, structured reading",
-        "language_code": "te-IN",
-    },
-}
 
 
 def get_audio_dir() -> Path:
@@ -104,49 +84,15 @@ def _safe_unlink(path: Path | None) -> None:
         pass
 
 
-def _resolve_profile(conn: sqlite3.Connection, profile_id: str | None) -> dict[str, Any]:
-    target_id = (profile_id or "").strip()
-    if target_id:
-        row = conn.execute(
-            "SELECT * FROM family_profiles WHERE id = ?", (target_id,)
-        ).fetchone()
-        if row is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Family profile not found.",
-            )
-        return dict(row)
-
-    row = conn.execute(
-        "SELECT * FROM family_profiles WHERE id = ?", (DEFAULT_PROFILE_ID,)
-    ).fetchone()
-    if row is None:
-        row = conn.execute(
-            "SELECT * FROM family_profiles ORDER BY created_at ASC LIMIT 1"
-        ).fetchone()
-    if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="No family profile exists yet.",
-        )
-    return dict(row)
-
-
-def _serialize_profile(row: sqlite3.Row, open_item_count: int) -> dict[str, Any]:
-    return {
-        "id": row["id"],
-        "display_name": row["display_name"],
-        "relationship": row["relationship"],
-        "language_code": row["language_code"],
-        "tone_pref": row["tone_pref"],
-        "preferred_speaker": row["preferred_speaker"],
-        "memory_snippets": _safe_json_loads(row["memory_snippets_json"], []),
-        "last_call_at": row["last_call_at"],
-        "is_sample": bool(row["is_sample"]),
-        "open_item_count": open_item_count,
-        "created_at": row["created_at"],
-        "updated_at": row["updated_at"],
-    }
+def _fallback_warning_if_needed(speaker: str, language_code: str) -> list[str]:
+    meta = get_speaker_meta(speaker, language_code)
+    if meta and meta.get("is_fallback"):
+        lang_info = get_language(language_code)
+        return [
+            f"No native {lang_info['name']} speaker persona exists in SDK 0.1.52; "
+            f"using cross-lingual fallback voice '{speaker}'."
+        ]
+    return []
 
 
 def _serialize_voice_note(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
@@ -165,12 +111,29 @@ def _serialize_voice_note(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _serialize_open_item(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+def _row_language_code(row: sqlite3.Row | dict[str, Any], explicit: str | None) -> str:
+    if explicit:
+        return explicit
+    try:
+        val = row["profile_language_code"]
+        if val:
+            return str(val)
+    except (KeyError, IndexError):
+        pass
+    return DEFAULT_LANGUAGE_CODE
+
+
+def _serialize_open_item(
+    row: sqlite3.Row | dict[str, Any], *, language_code: str | None = None
+) -> dict[str, Any]:
+    lang = _row_language_code(row, language_code)
     return {
         "id": row["id"],
         "profile_id": row["profile_id"],
+        "language_code": lang,
         "title_en": row["title_en"],
         "title_te": row["title_te"],
+        "title_local": row["title_te"],
         "item_kind": row["item_kind"],
         "status": row["status"],
         "source_type": row["source_type"],
@@ -193,14 +156,39 @@ def _audio_url_for_card(row: sqlite3.Row | dict[str, Any]) -> str | None:
     return f"/api/call-cards/{row['id']}/audio?v={version}"
 
 
-def _serialize_call_card(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+def _serialize_openers(raw_openers: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_openers, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for entry in raw_openers:
+        if not isinstance(entry, dict):
+            continue
+        local_val = entry.get("te") if entry.get("te") is not None else entry.get("local")
+        local_text = str(local_val or "")
+        out.append(
+            {
+                "en": str(entry.get("en") or ""),
+                "te": local_text,
+                "local": local_text,
+                "open_item_id": entry.get("open_item_id"),
+            }
+        )
+    return out
+
+
+def _serialize_call_card(
+    row: sqlite3.Row | dict[str, Any], *, language_code: str | None = None
+) -> dict[str, Any]:
+    lang = _row_language_code(row, language_code)
     return {
         "id": row["id"],
         "profile_id": row["profile_id"],
+        "language_code": lang,
         "title": row["title"],
-        "openers": _safe_json_loads(row["openers_json"], []),
+        "openers": _serialize_openers(_safe_json_loads(row["openers_json"], [])),
         "script_en": row["script_en"],
         "script_te": row["script_te"],
+        "script_local": row["script_te"],
         "translation_model": row["translation_model"],
         "tts_model": row["tts_model"],
         "tts_speaker": row["tts_speaker"],
@@ -212,10 +200,14 @@ def _serialize_call_card(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _serialize_debrief(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+def _serialize_debrief(
+    row: sqlite3.Row | dict[str, Any], *, language_code: str | None = None
+) -> dict[str, Any]:
+    lang = _row_language_code(row, language_code)
     return {
         "id": row["id"],
         "profile_id": row["profile_id"],
+        "language_code": lang,
         "call_card_id": row["call_card_id"],
         "input_kind": row["input_kind"],
         "source": row["source"],
@@ -223,6 +215,7 @@ def _serialize_debrief(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
         "raw_input": row["raw_input"],
         "summary_en": row["summary_en"],
         "summary_te": row["summary_te"],
+        "summary_local": row["summary_te"],
         "resolved_item_ids": _safe_json_loads(row["resolved_item_ids_json"], []),
         "created_item_ids": _safe_json_loads(row["created_item_ids_json"], []),
         "new_items": _safe_json_loads(row["new_items_json"], []),
@@ -446,6 +439,7 @@ class OpenItemCreateRequest(BaseModel):
     profile_id: str | None = None
     title_en: str = Field(min_length=1, max_length=240)
     title_te: str | None = Field(default=None, max_length=320)
+    title_local: str | None = Field(default=None, max_length=320)
     item_kind: Literal["follow_up", "share_update", "question", "doc_check"] = "follow_up"
     due_hint: str | None = Field(default=None, max_length=120)
 
@@ -453,6 +447,7 @@ class OpenItemCreateRequest(BaseModel):
 class OpenItemPatchRequest(BaseModel):
     title_en: str | None = Field(default=None, min_length=1, max_length=240)
     title_te: str | None = Field(default=None, max_length=320)
+    title_local: str | None = Field(default=None, max_length=320)
     item_kind: Literal["follow_up", "share_update", "question", "doc_check"] | None = None
     status: Literal["open", "resolved", "deferred"] | None = None
     due_hint: str | None = Field(default=None, max_length=120)
@@ -465,7 +460,8 @@ class CallCardCreateRequest(BaseModel):
 
 class CallCardOpenerPatch(BaseModel):
     en: str = Field(min_length=1, max_length=320)
-    te: str = Field(min_length=1, max_length=420)
+    te: str | None = Field(default=None, max_length=420)
+    local: str | None = Field(default=None, max_length=420)
     open_item_id: str | None = None
 
 
@@ -473,47 +469,13 @@ class CallCardPatchRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=140)
     script_en: str | None = Field(default=None, min_length=1, max_length=1200)
     script_te: str | None = Field(default=None, min_length=1, max_length=2400)
+    script_local: str | None = Field(default=None, min_length=1, max_length=2400)
     openers: list[CallCardOpenerPatch] | None = None
 
 
 class ReadAloudRequest(BaseModel):
     speaker: str | None = None
     pace: float | None = Field(default=None, ge=0.5, le=2.0)
-
-
-@router.get("/profiles")
-def list_profiles(conn: sqlite3.Connection = Depends(get_db)) -> list[dict[str, Any]]:
-    """Read-only Layer 1 profile list returning seeded Amma + open item counts."""
-    rows = conn.execute(
-        """
-        SELECT fp.*,
-               COALESCE(SUM(CASE WHEN oi.status = 'open' THEN 1 ELSE 0 END), 0) AS open_item_count
-        FROM family_profiles fp
-        LEFT JOIN open_items oi ON oi.profile_id = fp.id
-        GROUP BY fp.id
-        ORDER BY fp.created_at ASC
-        """
-    ).fetchall()
-    return [_serialize_profile(row, int(row["open_item_count"])) for row in rows]
-
-
-@router.get("/speakers")
-def list_speakers() -> dict[str, Any]:
-    """Return verified public Telugu TTS speakers and safe active provider labels."""
-    provider = get_settings(require_api_key=False).tts_provider
-    if provider == "beta":
-        safe_provider_label = SAFE_BETA_LABEL
-        safe_model_label = SAFE_BETA_LABEL
-    else:
-        safe_provider_label = "public"
-        safe_model_label = "bulbul:v4-flash"
-
-    speakers = [_SPEAKER_META[sid] for sid in VERIFIED_PUBLIC_TE_SPEAKERS]
-    return {
-        "speakers": speakers,
-        "tts_provider": safe_provider_label,
-        "model_label": safe_model_label,
-    }
 
 
 @router.post("/voice-notes", status_code=status.HTTP_201_CREATED)
@@ -523,10 +485,12 @@ async def create_voice_note(
 ) -> dict[str, Any]:
     """Ingest a short voice note (<=30s) or text note, extract moments and open items."""
     parsed = await _extract_note_or_debrief_input(request, prefix="note")
-    profile = _resolve_profile(conn, parsed["profile_id"])
-    lang_code = parsed["language_code"] or profile["language_code"] or "te-IN"
+    profile = resolve_profile(conn, parsed["profile_id"])
+    profile_lang = profile["language_code"] or DEFAULT_LANGUAGE_CODE
+    raw_lang = parsed["language_code"] or profile_lang
 
     if parsed["input_kind"] == "audio":
+        lang_code = validate_language_code(raw_lang, allow_unknown=True)
         raw_path: Path = parsed["audio_path"]
         transcript_raw, language_detected, duration_sec, stt_model, stt_mode = (
             _transcribe_uploaded_audio(
@@ -538,6 +502,7 @@ async def create_voice_note(
             )
         )
     else:
+        lang_code = validate_language_code(raw_lang)
         transcript_raw = parsed["text"]
         language_detected = lang_code
         duration_sec = None
@@ -613,7 +578,9 @@ async def create_voice_note(
                 "SELECT * FROM open_items WHERE id = ?", (item_id,)
             ).fetchone()
             if created_row is not None:
-                created_items.append(_serialize_open_item(created_row))
+                created_items.append(
+                    _serialize_open_item(created_row, language_code=profile_lang)
+                )
 
     note_row = conn.execute("SELECT * FROM voice_notes WHERE id = ?", (note_id,)).fetchone()
     return {
@@ -651,7 +618,7 @@ def list_open_items(
     clauses: list[str] = []
     params: list[Any] = []
     if profile_id:
-        clauses.append("profile_id = ?")
+        clauses.append("oi.profile_id = ?")
         params.append(profile_id)
     if item_status:
         normalized = item_status.strip().lower()
@@ -660,12 +627,18 @@ def list_open_items(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="status must be one of: open, resolved, deferred.",
             )
-        clauses.append("status = ?")
+        clauses.append("oi.status = ?")
         params.append(normalized)
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     rows = conn.execute(
-        f"SELECT * FROM open_items {where_sql} ORDER BY created_at DESC, rowid DESC",
+        f"""
+        SELECT oi.*, fp.language_code AS profile_language_code
+        FROM open_items oi
+        JOIN family_profiles fp ON fp.id = oi.profile_id
+        {where_sql}
+        ORDER BY oi.created_at DESC, oi.rowid DESC
+        """,
         params,
     ).fetchall()
     return [_serialize_open_item(row) for row in rows]
@@ -677,9 +650,10 @@ def create_open_item(
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict[str, Any]:
     """Manually create an open item."""
-    profile = _resolve_profile(conn, body.profile_id)
+    profile = resolve_profile(conn, body.profile_id)
     item_id = str(uuid.uuid4())
     now = utc_now_iso()
+    local_title_raw = body.title_local if body.title_local is not None else body.title_te
     conn.execute(
         """
         INSERT INTO open_items (
@@ -692,7 +666,7 @@ def create_open_item(
             item_id,
             profile["id"],
             body.title_en.strip(),
-            body.title_te.strip() if body.title_te else None,
+            local_title_raw.strip() if local_title_raw else None,
             body.item_kind,
             body.due_hint.strip() if body.due_hint else None,
             now,
@@ -700,7 +674,7 @@ def create_open_item(
     )
     conn.commit()
     row = conn.execute("SELECT * FROM open_items WHERE id = ?", (item_id,)).fetchone()
-    return _serialize_open_item(row)
+    return _serialize_open_item(row, language_code=profile["language_code"])
 
 
 @router.patch("/open-items/{item_id}")
@@ -711,7 +685,13 @@ def patch_open_item(
 ) -> dict[str, Any]:
     """Update an open item's text, kind, due_hint, or status."""
     existing = conn.execute(
-        "SELECT * FROM open_items WHERE id = ?", (item_id,)
+        """
+        SELECT oi.*, fp.language_code AS profile_language_code
+        FROM open_items oi
+        JOIN family_profiles fp ON fp.id = oi.profile_id
+        WHERE oi.id = ?
+        """,
+        (item_id,),
     ).fetchone()
     if existing is None:
         raise HTTPException(
@@ -727,7 +707,9 @@ def patch_open_item(
     if "title_en" in updates and updates["title_en"] is not None:
         title_en = updates["title_en"].strip()
     title_te = existing["title_te"]
-    if "title_te" in updates:
+    if "title_local" in updates:
+        title_te = updates["title_local"].strip() if updates["title_local"] else None
+    elif "title_te" in updates:
         title_te = updates["title_te"].strip() if updates["title_te"] else None
     item_kind = updates.get("item_kind") or existing["item_kind"]
     due_hint = existing["due_hint"]
@@ -751,7 +733,15 @@ def patch_open_item(
         (title_en, title_te, item_kind, new_status, due_hint, resolved_at, item_id),
     )
     conn.commit()
-    row = conn.execute("SELECT * FROM open_items WHERE id = ?", (item_id,)).fetchone()
+    row = conn.execute(
+        """
+        SELECT oi.*, fp.language_code AS profile_language_code
+        FROM open_items oi
+        JOIN family_profiles fp ON fp.id = oi.profile_id
+        WHERE oi.id = ?
+        """,
+        (item_id,),
+    ).fetchone()
     return _serialize_open_item(row)
 
 
@@ -760,9 +750,10 @@ def create_call_card(
     body: CallCardCreateRequest | None = None,
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict[str, Any]:
-    """Generate a Telugu pre-call card from active open items and recent moments."""
+    """Generate a pre-call briefing card in the profile's language using its memories and items."""
     req = body or CallCardCreateRequest()
-    profile = _resolve_profile(conn, req.profile_id)
+    profile = resolve_profile(conn, req.profile_id)
+    target_lang = validate_language_code(profile["language_code"] or DEFAULT_LANGUAGE_CODE)
 
     item_rows = conn.execute(
         """
@@ -801,11 +792,11 @@ def create_call_card(
     translation_model: str | None = None
     translate_event: dict[str, Any] | None = None
 
-    if not has_telugu_script(script_te) and script_en:
+    if target_lang != "en-IN" and not has_target_script(script_te, target_lang) and script_en:
         tr = translate_text(
             script_en,
             source_language_code="en-IN",
-            target_language_code="te-IN",
+            target_language_code=target_lang,
             mode="modern-colloquial",
         )
         script_te = tr.translated_text
@@ -863,7 +854,7 @@ def create_call_card(
         )
 
     row = conn.execute("SELECT * FROM call_cards WHERE id = ?", (card_id,)).fetchone()
-    return _serialize_call_card(row)
+    return _serialize_call_card(row, language_code=target_lang)
 
 
 @router.get("/call-cards")
@@ -874,12 +865,23 @@ def list_call_cards(
     """List call cards newest-first, optionally scoped to a profile."""
     if profile_id:
         rows = conn.execute(
-            "SELECT * FROM call_cards WHERE profile_id = ? ORDER BY created_at DESC, rowid DESC",
+            """
+            SELECT cc.*, fp.language_code AS profile_language_code
+            FROM call_cards cc
+            JOIN family_profiles fp ON fp.id = cc.profile_id
+            WHERE cc.profile_id = ?
+            ORDER BY cc.created_at DESC, cc.rowid DESC
+            """,
             (profile_id,),
         ).fetchall()
     else:
         rows = conn.execute(
-            "SELECT * FROM call_cards ORDER BY created_at DESC, rowid DESC"
+            """
+            SELECT cc.*, fp.language_code AS profile_language_code
+            FROM call_cards cc
+            JOIN family_profiles fp ON fp.id = cc.profile_id
+            ORDER BY cc.created_at DESC, cc.rowid DESC
+            """
         ).fetchall()
     return [_serialize_call_card(row) for row in rows]
 
@@ -890,9 +892,15 @@ def patch_call_card(
     body: CallCardPatchRequest,
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict[str, Any]:
-    """Allow inline edits to a call card. Invalidates cached audio if `script_te` changes."""
+    """Allow inline edits to a call card. Invalidates cached audio if local script changes."""
     existing = conn.execute(
-        "SELECT * FROM call_cards WHERE id = ?", (card_id,)
+        """
+        SELECT cc.*, fp.language_code AS profile_language_code
+        FROM call_cards cc
+        JOIN family_profiles fp ON fp.id = cc.profile_id
+        WHERE cc.id = ?
+        """,
+        (card_id,),
     ).fetchone()
     if existing is None:
         raise HTTPException(
@@ -912,16 +920,36 @@ def patch_call_card(
         script_en = updates["script_en"].strip()
     openers_json = existing["openers_json"]
     if "openers" in updates and updates["openers"] is not None:
-        openers_json = json.dumps(updates["openers"], ensure_ascii=False)
+        normalized_openers: list[dict[str, Any]] = []
+        for op in updates["openers"]:
+            local_text = str(op.get("local") or op.get("te") or "").strip()
+            if not local_text:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Each opener must include non-empty local text.",
+                )
+            normalized_openers.append(
+                {
+                    "en": str(op.get("en") or "").strip(),
+                    "te": local_text,
+                    "open_item_id": op.get("open_item_id"),
+                }
+            )
+        openers_json = json.dumps(normalized_openers, ensure_ascii=False)
 
     script_te = existing["script_te"]
     invalidate_audio = False
-    if "script_te" in updates and updates["script_te"] is not None:
-        candidate = updates["script_te"].strip()
+    raw_local_script = None
+    if "script_local" in updates and updates["script_local"] is not None:
+        raw_local_script = updates["script_local"]
+    elif "script_te" in updates and updates["script_te"] is not None:
+        raw_local_script = updates["script_te"]
+    if raw_local_script is not None:
+        candidate = raw_local_script.strip()
         if not candidate:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="script_te cannot be empty.",
+                detail="script_local cannot be empty.",
             )
         if candidate != existing["script_te"]:
             script_te = candidate
@@ -949,7 +977,15 @@ def patch_call_card(
             (title, openers_json, script_en, script_te, card_id),
         )
     conn.commit()
-    row = conn.execute("SELECT * FROM call_cards WHERE id = ?", (card_id,)).fetchone()
+    row = conn.execute(
+        """
+        SELECT cc.*, fp.language_code AS profile_language_code
+        FROM call_cards cc
+        JOIN family_profiles fp ON fp.id = cc.profile_id
+        WHERE cc.id = ?
+        """,
+        (card_id,),
+    ).fetchone()
     return _serialize_call_card(row)
 
 
@@ -959,7 +995,7 @@ def read_call_card_aloud(
     body: ReadAloudRequest | None = None,
     conn: sqlite3.Connection = Depends(get_db),
 ) -> dict[str, Any]:
-    """Synthesize `script_te` via active TTSProvider and cache MP3 audio on disk."""
+    """Synthesize the card's local script via active TTSProvider and cache MP3 audio on disk."""
     card = conn.execute("SELECT * FROM call_cards WHERE id = ?", (card_id,)).fetchone()
     if card is None:
         raise HTTPException(
@@ -967,26 +1003,22 @@ def read_call_card_aloud(
             detail="Call card not found.",
         )
 
-    profile = _resolve_profile(conn, card["profile_id"])
+    profile = resolve_profile(conn, card["profile_id"])
+    target_lang = validate_language_code(profile["language_code"] or DEFAULT_LANGUAGE_CODE)
     req = body or ReadAloudRequest()
-    speaker = (req.speaker or profile["preferred_speaker"] or "kavitha_te_conversation").strip()
-    if speaker not in VERIFIED_PUBLIC_TE_SPEAKERS:
-        allowed = ", ".join(VERIFIED_PUBLIC_TE_SPEAKERS)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported Telugu speaker '{speaker}'. Choose one of: {allowed}.",
-        )
+    speaker = (req.speaker or profile["preferred_speaker"] or "").strip()
+    speaker = validate_speaker_for_language(speaker, target_lang)
     pace = float(req.pace) if req.pace is not None else 1.0
 
     script_te = (card["script_te"] or "").strip()
     if not script_te:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Call card has no Telugu script to read aloud.",
+            detail="Call card has no script to read aloud.",
         )
 
     provider_mode = get_settings(require_api_key=False).tts_provider
-    cache_key_src = f"{provider_mode}|{script_te}|{speaker}|{pace:.2f}|mp3|22050"
+    cache_key_src = f"{provider_mode}|{target_lang}|{script_te}|{speaker}|{pace:.2f}|mp3|22050"
     cache_hash = hashlib.sha256(cache_key_src.encode("utf-8")).hexdigest()[:16]
     audio_dir = get_audio_dir()
     cache_path = audio_dir / f"call_card_{card_id}_{cache_hash}.mp3"
@@ -1012,7 +1044,12 @@ def read_call_card_aloud(
                 product_pillar="tts",
                 model_id=model_label,
                 operation="read_aloud",
-                units={"chars": char_count, "speaker": speaker, "pace": pace},
+                units={
+                    "chars": char_count,
+                    "speaker": speaker,
+                    "pace": pace,
+                    "language_code": target_lang,
+                },
                 estimated_inr=0.0,
                 latency_ms=0,
                 cache_hit=True,
@@ -1020,7 +1057,7 @@ def read_call_card_aloud(
                 commit=False,
             )
         updated = conn.execute("SELECT * FROM call_cards WHERE id = ?", (card_id,)).fetchone()
-        serialized = _serialize_call_card(updated)
+        serialized = _serialize_call_card(updated, language_code=target_lang)
         return {
             "card": serialized,
             "audio_url": serialized["audio_url"],
@@ -1028,14 +1065,14 @@ def read_call_card_aloud(
             "model_label": model_label,
             "estimated_inr": 0.0,
             "latency_ms": 0,
-            "warnings": [],
+            "warnings": _fallback_warning_if_needed(speaker, target_lang),
         }
 
     provider = get_tts_provider()
     tts_result = provider.synthesize(
         TTSRequest(
             text=script_te,
-            language_code=profile["language_code"] or "te-IN",
+            language_code=target_lang,
             speaker=speaker,
             output_audio_codec="mp3",
             speech_sample_rate=22050,
@@ -1076,6 +1113,7 @@ def read_call_card_aloud(
                 "chunks": tts_result.chunk_count,
                 "speaker": speaker,
                 "pace": pace,
+                "language_code": target_lang,
             },
             estimated_inr=tts_result.estimated_inr,
             latency_ms=tts_result.latency_ms,
@@ -1085,7 +1123,7 @@ def read_call_card_aloud(
         )
 
     updated = conn.execute("SELECT * FROM call_cards WHERE id = ?", (card_id,)).fetchone()
-    serialized = _serialize_call_card(updated)
+    serialized = _serialize_call_card(updated, language_code=target_lang)
     return {
         "card": serialized,
         "audio_url": serialized["audio_url"],
@@ -1143,8 +1181,9 @@ async def create_debrief(
 ) -> dict[str, Any]:
     """Submit a post-call text or <=30s voice debrief, resolve items, create follow-ups."""
     parsed = await _extract_note_or_debrief_input(request, prefix="debrief")
-    profile = _resolve_profile(conn, parsed["profile_id"])
-    lang_code = parsed["language_code"] or profile["language_code"] or "te-IN"
+    profile = resolve_profile(conn, parsed["profile_id"])
+    profile_lang = profile["language_code"] or DEFAULT_LANGUAGE_CODE
+    raw_lang = parsed["language_code"] or profile_lang
 
     call_card_id = parsed["call_card_id"]
     if call_card_id:
@@ -1159,6 +1198,7 @@ async def create_debrief(
             )
 
     if parsed["input_kind"] == "audio":
+        lang_code = validate_language_code(raw_lang, allow_unknown=True)
         raw_path: Path = parsed["audio_path"]
         raw_input, _lang, _dur, _model, _mode = _transcribe_uploaded_audio(
             conn,
@@ -1169,6 +1209,7 @@ async def create_debrief(
         )
         source = "manual_voice"
     else:
+        validate_language_code(raw_lang)
         raw_input = parsed["text"]
         source = "manual_text"
 
@@ -1184,7 +1225,9 @@ async def create_debrief(
     valid_open_ids = {item["id"] for item in open_items}
 
     llm_usage: dict[str, Any] = {}
-    parsed_debrief = parse_debrief(raw_input, open_items, usage_out=llm_usage)
+    parsed_debrief = parse_debrief(
+        raw_input, open_items, profile=profile, usage_out=llm_usage
+    )
 
     resolved_ids: list[str] = []
     for candidate_id in parsed_debrief.get("resolved_item_ids") or []:
@@ -1270,7 +1313,9 @@ async def create_debrief(
                 "SELECT * FROM open_items WHERE id = ?", (item_id,)
             ).fetchone()
             if row is not None:
-                created_items.append(_serialize_open_item(row))
+                created_items.append(
+                    _serialize_open_item(row, language_code=profile_lang)
+                )
 
         conn.execute(
             "UPDATE debriefs SET created_item_ids_json = ? WHERE id = ?",
@@ -1285,7 +1330,7 @@ async def create_debrief(
         "SELECT * FROM debriefs WHERE id = ?", (debrief_id,)
     ).fetchone()
     return {
-        "debrief": _serialize_debrief(debrief_row),
+        "debrief": _serialize_debrief(debrief_row, language_code=profile_lang),
         "resolved_item_ids": resolved_ids,
         "created_items": created_items,
     }
@@ -1299,11 +1344,22 @@ def list_debriefs(
     """List post-call debrief history newest-first."""
     if profile_id:
         rows = conn.execute(
-            "SELECT * FROM debriefs WHERE profile_id = ? ORDER BY created_at DESC, rowid DESC",
+            """
+            SELECT d.*, fp.language_code AS profile_language_code
+            FROM debriefs d
+            JOIN family_profiles fp ON fp.id = d.profile_id
+            WHERE d.profile_id = ?
+            ORDER BY d.created_at DESC, d.rowid DESC
+            """,
             (profile_id,),
         ).fetchall()
     else:
         rows = conn.execute(
-            "SELECT * FROM debriefs ORDER BY created_at DESC, rowid DESC"
+            """
+            SELECT d.*, fp.language_code AS profile_language_code
+            FROM debriefs d
+            JOIN family_profiles fp ON fp.id = d.profile_id
+            ORDER BY d.created_at DESC, d.rowid DESC
+            """
         ).fetchall()
     return [_serialize_debrief(row) for row in rows]

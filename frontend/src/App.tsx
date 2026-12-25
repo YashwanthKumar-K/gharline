@@ -1,26 +1,28 @@
-import { useCallback, useEffect, useState } from "react";
-import { Home, ListTodo, MessageSquareText, Mic, PhoneCall } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { PhoneCall, Plus, Users } from "lucide-react";
 import {
   ApiError,
+  fetchLanguages,
+  fetchSpeakers,
   getHealth,
   getProfiles,
-  getSpeakers,
   getTelemetrySummary,
+  toHtmlLang,
 } from "./api";
 import { Banner } from "./components/Banner";
 import { TelemetryPill } from "./components/TelemetryPill";
-import type { FamilyProfile, SpeakerOption, TelemetrySummary } from "./types";
+import type {
+  FamilyProfile,
+  LanguageInfo,
+  SpeakerOption,
+  TelemetrySummary,
+} from "./types";
 import { HomeView } from "./views/HomeView";
+import { ProfilesView } from "./views/ProfilesView";
 
-const DEFAULT_FALLBACK_SPEAKERS = [
-  "kavitha_te_conversation",
-  "kavitha_te_narration",
-  "pooja_te_conversation",
-  "tarun_te_narration",
-];
+type PrimaryView = "desk" | "family";
 
 const PLANNED_LAYERS = [
-  "Family profiles (Layer 2)",
   "Consented calls (Layer 3)",
   "Bill explainer (Layer 4)",
   "Reminders PWA (Layer 5)",
@@ -28,14 +30,20 @@ const PLANNED_LAYERS = [
 
 export function App() {
   const [scrolled, setScrolled] = useState(false);
-  const [activeAnchor, setActiveAnchor] = useState<string>("section-notes");
+  const [activeView, setActiveView] = useState<PrimaryView>("desk");
+  const [openAddProfileOnMount, setOpenAddProfileOnMount] = useState(false);
+
+  const [languages, setLanguages] = useState<LanguageInfo[]>([]);
   const [profiles, setProfiles] = useState<FamilyProfile[]>([]);
-  const [speakers, setSpeakers] = useState<(string | SpeakerOption)[]>(
-    DEFAULT_FALLBACK_SPEAKERS
-  );
+  const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
+
+  const [speakers, setSpeakers] = useState<SpeakerOption[]>([]);
+  const [speakersLoading, setSpeakersLoading] = useState(false);
   const [ttsModelLabel, setTtsModelLabel] = useState("bulbul:v4-flash");
+
   const [telemetry, setTelemetry] = useState<TelemetrySummary | null>(null);
   const [telemetryLoading, setTelemetryLoading] = useState(false);
+
   const [bootLoading, setBootLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [apiKeyMissing, setApiKeyMissing] = useState(false);
@@ -52,28 +60,46 @@ export function App() {
     }
   }, []);
 
+  const refreshProfiles = useCallback(
+    async (selectProfileId?: string | null) => {
+      const profileList = await getProfiles();
+      setProfiles(profileList);
+      setActiveProfileId((prev) => {
+        if (selectProfileId === null) {
+          return profileList[0]?.id ?? null;
+        }
+        if (selectProfileId && profileList.some((p) => p.id === selectProfileId)) {
+          return selectProfileId;
+        }
+        if (prev && profileList.some((p) => p.id === prev)) {
+          return prev;
+        }
+        return profileList[0]?.id ?? null;
+      });
+    },
+    []
+  );
+
   const loadBootstrap = useCallback(async () => {
     setBootLoading(true);
     setBootError(null);
     try {
-      const [health, profileList, speakerData, summary] = await Promise.all([
+      const [health, profileList, languageList, summary] = await Promise.all([
         getHealth(),
         getProfiles(),
-        getSpeakers().catch(() => ({
-          speakers: DEFAULT_FALLBACK_SPEAKERS,
-          tts_provider: "public",
-          model_label: "bulbul:v4-flash",
-        })),
+        fetchLanguages().catch(() => [] as LanguageInfo[]),
         getTelemetrySummary().catch(() => null),
       ]);
       setApiKeyMissing(health.api_key_configured === false);
       setProfiles(profileList);
-      setSpeakers(
-        speakerData.speakers.length > 0
-          ? speakerData.speakers
-          : DEFAULT_FALLBACK_SPEAKERS
-      );
-      setTtsModelLabel(speakerData.model_label || "bulbul:v4-flash");
+      setActiveProfileId((prev) => {
+        if (prev && profileList.some((p) => p.id === prev)) return prev;
+        return profileList[0]?.id ?? null;
+      });
+      setLanguages(languageList);
+      if (health.tts_model_label) {
+        setTtsModelLabel(health.tts_model_label);
+      }
       setTelemetry(summary);
     } catch (err) {
       setBootError(
@@ -96,13 +122,74 @@ export function App() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  const activeProfile = profiles[0] ?? null;
+  const activeProfile = useMemo(() => {
+    if (profiles.length === 0) return null;
+    if (!activeProfileId) return profiles[0];
+    return profiles.find((p) => p.id === activeProfileId) ?? profiles[0];
+  }, [activeProfileId, profiles]);
 
-  const handleLastCallUpdated = useCallback((iso: string) => {
+  const activeLangMeta = useMemo(() => {
+    if (!activeProfile) return undefined;
+    return languages.find((l) => l.code === activeProfile.language_code);
+  }, [activeProfile, languages]);
+
+  // Reload speakers dynamically whenever activeProfile.language_code changes
+  useEffect(() => {
+    const langCode = activeProfile?.language_code;
+    if (!langCode) {
+      setSpeakers([]);
+      return;
+    }
+
+    let cancelled = false;
+    setSpeakersLoading(true);
+    fetchSpeakers(langCode)
+      .then((res) => {
+        if (cancelled) return;
+        setSpeakers(res.speakers);
+        if (res.model_label) {
+          setTtsModelLabel(res.model_label);
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        const fallback =
+          languages.find((l) => l.code === langCode)?.speakers ?? [];
+        setSpeakers(fallback);
+      })
+      .finally(() => {
+        if (!cancelled) setSpeakersLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProfile?.language_code, languages]);
+
+  const handleLastCallUpdated = useCallback((profileId: string, iso: string) => {
     setProfiles((prev) =>
-      prev.map((row, idx) => (idx === 0 ? { ...row, last_call_at: iso } : row))
+      prev.map((row) =>
+        row.id === profileId ? { ...row, last_call_at: iso } : row
+      )
     );
   }, []);
+
+  const handleDeskDataChanged = useCallback(() => {
+    refreshTelemetry();
+    refreshProfiles().catch(() => {
+      // Non-fatal while offline
+    });
+  }, [refreshProfiles, refreshTelemetry]);
+
+  const handleOpenAddFirstMember = useCallback(() => {
+    setOpenAddProfileOnMount(true);
+    setActiveView("family");
+  }, []);
+
+  const activeNativeName =
+    activeLangMeta?.native_name ?? activeProfile?.native_name ?? "";
+  const activeHtmlLang = toHtmlLang(activeProfile?.language_code);
+  const pageTitle = activeView === "desk" ? "Call desk" : "Family";
 
   return (
     <div className="app-shell">
@@ -139,20 +226,29 @@ export function App() {
           <span className="sidebar-brand-text type-title-medium">GharLine</span>
         </div>
 
-        <a
-          href="#main-content"
-          aria-current="page"
-          aria-label="Home"
-          className="sidebar-nav-item sidebar-nav-item-active"
-          style={{
-            backgroundColor: "var(--color-primary-container)",
-            color: "var(--color-on-primary-container)",
-            textDecoration: "none",
-          }}
-        >
-          <Home size={24} strokeWidth={1.75} aria-hidden="true" />
-          <span className="sidebar-nav-label type-label-large">Home</span>
-        </a>
+        <div className="sidebar-nav-list">
+          <button
+            type="button"
+            aria-current={activeView === "desk" ? "page" : undefined}
+            aria-label="Call desk"
+            onClick={() => setActiveView("desk")}
+            className={`sidebar-nav-item${activeView === "desk" ? " sidebar-nav-item-active" : ""}`}
+          >
+            <PhoneCall size={24} strokeWidth={1.75} aria-hidden="true" />
+            <span className="sidebar-nav-label type-label-large">Call desk</span>
+          </button>
+
+          <button
+            type="button"
+            aria-current={activeView === "family" ? "page" : undefined}
+            aria-label="Family"
+            onClick={() => setActiveView("family")}
+            className={`sidebar-nav-item${activeView === "family" ? " sidebar-nav-item-active" : ""}`}
+          >
+            <Users size={24} strokeWidth={1.75} aria-hidden="true" />
+            <span className="sidebar-nav-label type-label-large">Family</span>
+          </button>
+        </div>
 
         <div
           className="sidebar-roadmap"
@@ -170,7 +266,7 @@ export function App() {
               color: "var(--color-on-surface-variant)",
             }}
           >
-            Layer 1 active
+            Layers 1 and 2 active
           </p>
           <p
             className="type-body-small"
@@ -207,7 +303,14 @@ export function App() {
         <header
           className={`app-topbar${scrolled ? " app-topbar-scrolled" : ""}`}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)", minWidth: 0 }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "var(--space-3)",
+              minWidth: 0,
+            }}
+          >
             <span className="topbar-brand-mobile type-title-medium">
               <PhoneCall
                 size={20}
@@ -217,8 +320,10 @@ export function App() {
               />
               <span>GharLine</span>
             </span>
-            <span className="topbar-page-desktop type-title-medium">Home</span>
-            {activeProfile ? (
+            <span className="topbar-page-desktop type-title-medium">
+              {pageTitle}
+            </span>
+            {activeView === "desk" && activeProfile ? (
               <span
                 className="type-body-medium"
                 style={{
@@ -226,9 +331,17 @@ export function App() {
                   whiteSpace: "nowrap",
                   overflow: "hidden",
                   textOverflow: "ellipsis",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "var(--space-2)",
                 }}
               >
-                {activeProfile.display_name}
+                <span>{activeProfile.display_name}</span>
+                {activeHtmlLang !== "en" && activeNativeName ? (
+                  <span lang={activeHtmlLang} className="type-label-small">
+                    {activeNativeName}
+                  </span>
+                ) : null}
               </span>
             ) : null}
           </div>
@@ -244,7 +357,7 @@ export function App() {
           {apiKeyMissing ? (
             <div style={{ marginBottom: "var(--space-6)" }}>
               <Banner tone="warning" title="API key not configured">
-                Set SARVAM_API_KEY in the backend environment to enable transcription, call card generation, and Telugu read-aloud.
+                Set SARVAM_API_KEY in the backend environment to enable transcription, call card generation, and native-language read-aloud.
               </Banner>
             </div>
           ) : null}
@@ -252,12 +365,22 @@ export function App() {
           {bootLoading ? (
             <p
               className="type-body-large"
-              style={{ margin: "var(--space-0)", color: "var(--color-on-surface-variant)" }}
+              style={{
+                margin: "var(--space-0)",
+                color: "var(--color-on-surface-variant)",
+              }}
             >
               Loading GharLine...
             </p>
           ) : bootError ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-4)", maxWidth: "48ch" }}>
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "var(--space-4)",
+                maxWidth: "48ch",
+              }}
+            >
               <Banner tone="error" title="Backend unavailable">
                 {bootError}
               </Banner>
@@ -270,62 +393,88 @@ export function App() {
                 Retry connection
               </button>
             </div>
+          ) : activeView === "family" ? (
+            <ProfilesView
+              profiles={profiles}
+              activeProfileId={activeProfile?.id ?? null}
+              languages={languages}
+              openAddOnMount={openAddProfileOnMount}
+              onConsumedOpenAdd={() => setOpenAddProfileOnMount(false)}
+              onSelectProfile={(id) => setActiveProfileId(id)}
+              onOpenCallDesk={(id) => {
+                setActiveProfileId(id);
+                setActiveView("desk");
+              }}
+              onProfilesChanged={refreshProfiles}
+            />
           ) : !activeProfile ? (
-            <Banner tone="warning" title="No family profile found">
-              Start the backend once to seed the default Amma profile, then reload this page.
-            </Banner>
+            <section
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "flex-start",
+                gap: "var(--space-4)",
+                maxWidth: "48ch",
+              }}
+            >
+              <h1
+                className="type-headline-large"
+                style={{ margin: "var(--space-0)" }}
+              >
+                Call desk
+              </h1>
+              <Banner tone="info" title="No family profiles yet">
+                Add your first family member with their preferred Indian language to start capturing notes and generating call cards.
+              </Banner>
+              <button
+                type="button"
+                className="m3-btn m3-btn-primary"
+                onClick={handleOpenAddFirstMember}
+              >
+                <Plus size={20} strokeWidth={1.75} aria-hidden="true" />
+                <span>Add family member</span>
+              </button>
+            </section>
           ) : (
             <HomeView
               profile={activeProfile}
+              profiles={profiles}
+              languages={languages}
               speakers={speakers}
+              speakersLoading={speakersLoading}
               ttsModelLabel={ttsModelLabel}
-              onDataChanged={refreshTelemetry}
+              onSelectProfile={(id) => setActiveProfileId(id)}
+              onOpenFamily={() => setActiveView("family")}
+              onDataChanged={handleDeskDataChanged}
               onLastCallUpdated={handleLastCallUpdated}
             />
           )}
         </main>
       </div>
 
-      {/* Compact mobile bottom navigation (real in-page Layer 1 anchors) */}
-      <nav className="app-bottom-nav" aria-label="Workspace sections">
-        <a
-          href="#section-notes"
+      {/* Compact mobile bottom navigation (2 real primary views) */}
+      <nav className="app-bottom-nav" aria-label="Primary sections">
+        <button
+          type="button"
           className="bottom-nav-link"
-          aria-current={activeAnchor === "section-notes" ? "location" : undefined}
-          onClick={() => setActiveAnchor("section-notes")}
-        >
-          <Mic size={24} strokeWidth={1.75} aria-hidden="true" />
-          <span className="type-label-small">Notes</span>
-        </a>
-        <a
-          href="#section-items"
-          className="bottom-nav-link"
-          aria-current={activeAnchor === "section-items" ? "location" : undefined}
-          onClick={() => setActiveAnchor("section-items")}
-        >
-          <ListTodo size={24} strokeWidth={1.75} aria-hidden="true" />
-          <span className="type-label-small">Items</span>
-        </a>
-        <a
-          href="#section-call-card"
-          className="bottom-nav-link"
-          aria-current={activeAnchor === "section-call-card" ? "location" : undefined}
-          onClick={() => setActiveAnchor("section-call-card")}
+          aria-current={activeView === "desk" ? "page" : undefined}
+          onClick={() => setActiveView("desk")}
         >
           <PhoneCall size={24} strokeWidth={1.75} aria-hidden="true" />
-          <span className="type-label-small">Card</span>
-        </a>
-        <a
-          href="#section-debrief"
+          <span className="type-label-small">Call desk</span>
+        </button>
+        <button
+          type="button"
           className="bottom-nav-link"
-          aria-current={activeAnchor === "section-debrief" ? "location" : undefined}
-          onClick={() => setActiveAnchor("section-debrief")}
+          aria-current={activeView === "family" ? "page" : undefined}
+          onClick={() => setActiveView("family")}
         >
-          <MessageSquareText size={24} strokeWidth={1.75} aria-hidden="true" />
-          <span className="type-label-small">Debrief</span>
-        </a>
+          <Users size={24} strokeWidth={1.75} aria-hidden="true" />
+          <span className="type-label-small">Family</span>
+        </button>
       </nav>
     </div>
   );
 }
+
 export default App;

@@ -1,18 +1,22 @@
 import type {
   CallCard,
   CallCardOpener,
+  CreateProfileInput,
   Debrief,
   DebriefCreateResponse,
   FamilyProfile,
   HealthResponse,
   ItemKind,
   ItemStatus,
+  LanguageInfo,
+  MemorySnippet,
   OpenItem,
   ReadAloudResponse,
   SpeakerOption,
   SpeakersResponse,
   TelemetryPillarBreakdown,
   TelemetrySummary,
+  UpdateProfileInput,
   VoiceNote,
   VoiceNoteCreateResponse,
 } from "./types";
@@ -80,6 +84,112 @@ function parseJsonArray<T>(value: unknown): T[] {
   return [];
 }
 
+function normalizeSpeakerOption(raw: string | SpeakerOption | Record<string, unknown>): SpeakerOption {
+  if (typeof raw === "string") {
+    const parts = raw.split("_");
+    const name = parts[0] ? parts[0].charAt(0).toUpperCase() + parts[0].slice(1) : raw;
+    const style = parts.length >= 3 ? parts.slice(2).join(" ") : parts.slice(1).join(" ");
+    return {
+      id: raw,
+      label: style ? `${name} (${style})` : name,
+      style: style || undefined,
+      is_fallback: false,
+    };
+  }
+  const rec = raw as Record<string, unknown>;
+  const id = String(rec.id ?? "");
+  return {
+    id,
+    label: String(rec.label ?? id),
+    style: typeof rec.style === "string" ? rec.style : undefined,
+    language_code: typeof rec.language_code === "string" ? rec.language_code : undefined,
+    is_fallback: Boolean(rec.is_fallback),
+  };
+}
+
+function normalizeMemorySnippet(raw: Record<string, unknown>): MemorySnippet {
+  return {
+    id: String(raw.id ?? ""),
+    text: String(raw.text ?? ""),
+    created_at: String(raw.created_at ?? ""),
+    source_ref: typeof raw.source_ref === "string" ? raw.source_ref : undefined,
+  };
+}
+
+function normalizeProfile(raw: Record<string, unknown>): FamilyProfile {
+  const memoryRaw = parseJsonArray<Record<string, unknown>>(
+    raw.memory_snippets ?? raw.memory_snippets_json
+  );
+  const memory_snippets = memoryRaw.map(normalizeMemorySnippet);
+  return {
+    id: String(raw.id ?? ""),
+    display_name: String(raw.display_name ?? ""),
+    relationship: String(raw.relationship ?? ""),
+    language_code: String(raw.language_code ?? "te-IN"),
+    language_name: typeof raw.language_name === "string" ? raw.language_name : undefined,
+    native_name: typeof raw.native_name === "string" ? raw.native_name : undefined,
+    tone_pref: String(raw.tone_pref ?? "warm_respectful"),
+    preferred_speaker: String(raw.preferred_speaker ?? ""),
+    memory_snippets,
+    memory_count:
+      typeof raw.memory_count === "number" ? raw.memory_count : memory_snippets.length,
+    last_call_at: typeof raw.last_call_at === "string" ? raw.last_call_at : null,
+    open_item_count:
+      typeof raw.open_item_count === "number" ? raw.open_item_count : undefined,
+    is_sample:
+      typeof raw.is_sample === "boolean" || typeof raw.is_sample === "number"
+        ? raw.is_sample
+        : undefined,
+    created_at: typeof raw.created_at === "string" ? raw.created_at : undefined,
+    updated_at: typeof raw.updated_at === "string" ? raw.updated_at : undefined,
+  };
+}
+
+function normalizeLanguage(raw: Record<string, unknown>): LanguageInfo {
+  const speakersRaw = parseJsonArray<string | SpeakerOption | Record<string, unknown>>(
+    raw.speakers
+  );
+  return {
+    code: String(raw.code ?? ""),
+    name: String(raw.name ?? ""),
+    native_name: String(raw.native_name ?? raw.name ?? ""),
+    mix_label: String(raw.mix_label ?? ""),
+    tone_note: typeof raw.tone_note === "string" ? raw.tone_note : undefined,
+    default_speaker: String(raw.default_speaker ?? ""),
+    has_native_speakers:
+      typeof raw.has_native_speakers === "boolean" ? raw.has_native_speakers : true,
+    speakers: speakersRaw.map(normalizeSpeakerOption),
+  };
+}
+
+function normalizeOpenItem(raw: Record<string, unknown>): OpenItem {
+  const titleLocal =
+    typeof raw.title_local === "string"
+      ? raw.title_local
+      : typeof raw.title_te === "string"
+        ? raw.title_te
+        : null;
+  const titleTe = typeof raw.title_te === "string" ? raw.title_te : titleLocal;
+  return {
+    id: String(raw.id ?? ""),
+    profile_id: String(raw.profile_id ?? ""),
+    language_code:
+      typeof raw.language_code === "string" ? raw.language_code : null,
+    title_en: String(raw.title_en ?? ""),
+    title_local: titleLocal,
+    title_te: titleTe,
+    item_kind: (raw.item_kind as ItemKind) ?? "follow_up",
+    status: (raw.status as ItemStatus) ?? "open",
+    source_type: String(raw.source_type ?? "manual"),
+    source_id: typeof raw.source_id === "string" ? raw.source_id : null,
+    resolved_by_debrief:
+      typeof raw.resolved_by_debrief === "string" ? raw.resolved_by_debrief : null,
+    due_hint: typeof raw.due_hint === "string" ? raw.due_hint : null,
+    created_at: String(raw.created_at ?? ""),
+    resolved_at: typeof raw.resolved_at === "string" ? raw.resolved_at : null,
+  };
+}
+
 function normalizeVoiceNote(raw: Record<string, unknown>): VoiceNote {
   return {
     id: String(raw.id ?? ""),
@@ -96,14 +206,34 @@ function normalizeVoiceNote(raw: Record<string, unknown>): VoiceNote {
   };
 }
 
+function normalizeOpener(raw: Record<string, unknown>): CallCardOpener {
+  const localText = String(raw.local ?? raw.te ?? "");
+  const teText = String(raw.te ?? raw.local ?? "");
+  return {
+    en: String(raw.en ?? ""),
+    local: localText,
+    te: teText,
+    open_item_id:
+      typeof raw.open_item_id === "string" ? raw.open_item_id : null,
+  };
+}
+
 function normalizeCallCard(raw: Record<string, unknown>): CallCard {
+  const openersRaw = parseJsonArray<Record<string, unknown>>(
+    raw.openers ?? raw.openers_json
+  );
+  const scriptLocal = String(raw.script_local ?? raw.script_te ?? "");
+  const scriptTe = String(raw.script_te ?? raw.script_local ?? "");
   return {
     id: String(raw.id ?? ""),
     profile_id: String(raw.profile_id ?? ""),
-    title: String(raw.title ?? "Telugu call card"),
-    openers: parseJsonArray<CallCardOpener>(raw.openers ?? raw.openers_json),
+    language_code:
+      typeof raw.language_code === "string" ? raw.language_code : null,
+    title: String(raw.title ?? "Call card"),
+    openers: openersRaw.map(normalizeOpener),
     script_en: String(raw.script_en ?? ""),
-    script_te: String(raw.script_te ?? ""),
+    script_local: scriptLocal,
+    script_te: scriptTe,
     translation_model:
       typeof raw.translation_model === "string" ? raw.translation_model : null,
     tts_model: typeof raw.tts_model === "string" ? raw.tts_model : null,
@@ -121,11 +251,22 @@ function normalizeCallCard(raw: Record<string, unknown>): CallCard {
 }
 
 function normalizeDebrief(raw: Record<string, unknown>): Debrief {
+  const summaryLocal =
+    typeof raw.summary_local === "string"
+      ? raw.summary_local
+      : typeof raw.summary_te === "string"
+        ? raw.summary_te
+        : null;
+  const summaryTe =
+    typeof raw.summary_te === "string" ? raw.summary_te : summaryLocal;
   return {
     id: String(raw.id ?? ""),
     profile_id: String(raw.profile_id ?? ""),
+    language_code:
+      typeof raw.language_code === "string" ? raw.language_code : null,
     summary_en: String(raw.summary_en ?? ""),
-    summary_te: typeof raw.summary_te === "string" ? raw.summary_te : null,
+    summary_local: summaryLocal,
+    summary_te: summaryTe,
     resolved_item_ids: parseJsonArray<string>(
       raw.resolved_item_ids ?? raw.resolved_item_ids_json
     ),
@@ -182,24 +323,40 @@ function normalizeTelemetrySummary(raw: Record<string, unknown>): TelemetrySumma
 export function formatSpeakerLabel(speaker: string | SpeakerOption): {
   id: string;
   label: string;
+  isFallback: boolean;
 } {
-  if (typeof speaker !== "string") {
-    return {
-      id: speaker.id,
-      label: speaker.label || speaker.id,
-    };
-  }
-  const parts = speaker.split("_").filter((p) => p !== "te");
-  if (parts.length >= 2) {
-    const name = parts[0].charAt(0).toUpperCase() + parts[0].slice(1);
-    const style = parts.slice(1).join(" ");
-    return { id: speaker, label: `${name} (${style})` };
-  }
-  return { id: speaker, label: speaker };
+  const normalized = normalizeSpeakerOption(speaker);
+  return {
+    id: normalized.id,
+    label: normalized.is_fallback
+      ? `${normalized.label} (fallback voice)`
+      : normalized.label,
+    isFallback: Boolean(normalized.is_fallback),
+  };
 }
 
-export function containsTelugu(text: string): boolean {
-  return /[\u0C00-\u0C7F]/.test(text);
+export function toHtmlLang(languageCode: string | null | undefined): string {
+  if (!languageCode) return "en";
+  if (languageCode === "od-IN") return "or";
+  return languageCode.split("-")[0] || "en";
+}
+
+export function detectIndicLang(
+  text: string,
+  fallbackLang?: string
+): string | undefined {
+  if (/[\u0C00-\u0C7F]/.test(text)) return "te";
+  if (/[\u0900-\u097F]/.test(text)) {
+    return fallbackLang === "mr" ? "mr" : "hi";
+  }
+  if (/[\u0B80-\u0BFF]/.test(text)) return "ta";
+  if (/[\u0C80-\u0CFF]/.test(text)) return "kn";
+  if (/[\u0D00-\u0D7F]/.test(text)) return "ml";
+  if (/[\u0980-\u09FF]/.test(text)) return "bn";
+  if (/[\u0A80-\u0AFF]/.test(text)) return "gu";
+  if (/[\u0A00-\u0A7F]/.test(text)) return "pa";
+  if (/[\u0B00-\u0B7F]/.test(text)) return "or";
+  return undefined;
 }
 
 export async function getHealth(): Promise<HealthResponse> {
@@ -211,16 +368,114 @@ export async function getTelemetrySummary(): Promise<TelemetrySummary> {
   return normalizeTelemetrySummary(raw);
 }
 
-export async function getProfiles(): Promise<FamilyProfile[]> {
-  const data = await requestJson<FamilyProfile[] | { profiles?: FamilyProfile[] }>(
-    "/api/profiles"
-  );
-  if (Array.isArray(data)) return data;
-  return Array.isArray(data.profiles) ? data.profiles : [];
+export async function fetchLanguages(): Promise<LanguageInfo[]> {
+  const data = await requestJson<unknown>("/api/languages");
+  const items = Array.isArray(data)
+    ? data
+    : Array.isArray((data as { languages?: unknown[] }).languages)
+      ? (data as { languages: unknown[] }).languages
+      : [];
+  return items.map((item) => normalizeLanguage(item as Record<string, unknown>));
 }
 
-export async function getSpeakers(): Promise<SpeakersResponse> {
-  return requestJson<SpeakersResponse>("/api/speakers");
+export async function fetchSpeakers(languageCode?: string): Promise<SpeakersResponse> {
+  const url = languageCode
+    ? `/api/speakers?language_code=${encodeURIComponent(languageCode)}`
+    : "/api/speakers";
+  const raw = await requestJson<Record<string, unknown>>(url);
+  const list = parseJsonArray<string | SpeakerOption | Record<string, unknown>>(
+    raw.speakers
+  );
+  return {
+    speakers: list.map(normalizeSpeakerOption),
+    tts_provider: String(raw.tts_provider ?? "public"),
+    model_label: String(raw.model_label ?? "bulbul:v4-flash"),
+    language_code:
+      typeof raw.language_code === "string" ? raw.language_code : languageCode,
+    has_native_speakers:
+      typeof raw.has_native_speakers === "boolean"
+        ? raw.has_native_speakers
+        : undefined,
+  };
+}
+
+export async function getProfiles(): Promise<FamilyProfile[]> {
+  const data = await requestJson<unknown>("/api/profiles");
+  const items = Array.isArray(data)
+    ? data
+    : Array.isArray((data as { profiles?: unknown[] }).profiles)
+      ? (data as { profiles: unknown[] }).profiles
+      : [];
+  return items.map((item) => normalizeProfile(item as Record<string, unknown>));
+}
+
+export async function createProfile(
+  input: CreateProfileInput
+): Promise<FamilyProfile> {
+  const raw = await requestJson<Record<string, unknown>>("/api/profiles", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const profileObj = (raw.profile ?? raw) as Record<string, unknown>;
+  return normalizeProfile(profileObj);
+}
+
+export async function updateProfile(
+  profileId: string,
+  input: UpdateProfileInput
+): Promise<FamilyProfile> {
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/profiles/${encodeURIComponent(profileId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }
+  );
+  const profileObj = (raw.profile ?? raw) as Record<string, unknown>;
+  return normalizeProfile(profileObj);
+}
+
+export async function deleteProfile(profileId: string): Promise<void> {
+  await requestJson<unknown>(`/api/profiles/${encodeURIComponent(profileId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function addMemory(
+  profileId: string,
+  text: string
+): Promise<{ memory: MemorySnippet | null; profile: FamilyProfile | null }> {
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/profiles/${encodeURIComponent(profileId)}/memories`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    }
+  );
+  const memoryObj =
+    raw.memory && typeof raw.memory === "object"
+      ? normalizeMemorySnippet(raw.memory as Record<string, unknown>)
+      : typeof raw.text === "string"
+        ? normalizeMemorySnippet(raw)
+        : null;
+  const profileObj =
+    raw.profile && typeof raw.profile === "object"
+      ? normalizeProfile(raw.profile as Record<string, unknown>)
+      : null;
+  return { memory: memoryObj, profile: profileObj };
+}
+
+export async function deleteMemory(
+  profileId: string,
+  memoryId: string
+): Promise<void> {
+  await requestJson<unknown>(
+    `/api/profiles/${encodeURIComponent(profileId)}/memories/${encodeURIComponent(memoryId)}`,
+    { method: "DELETE" }
+  );
 }
 
 export async function getVoiceNotes(profileId: string): Promise<VoiceNote[]> {
@@ -246,7 +501,7 @@ export async function createTextVoiceNote(
   });
   const noteObj = (raw.voice_note ?? raw) as Record<string, unknown>;
   const openItems = Array.isArray(raw.open_items)
-    ? (raw.open_items as OpenItem[])
+    ? raw.open_items.map((item) => normalizeOpenItem(item as Record<string, unknown>))
     : [];
   return {
     voice_note: normalizeVoiceNote(noteObj),
@@ -258,19 +513,21 @@ export async function createAudioVoiceNote(
   profileId: string,
   audioBlob: Blob,
   filename: string,
-  mode = "codemix"
+  mode = "codemix",
+  languageCode?: string
 ): Promise<VoiceNoteCreateResponse> {
   const form = new FormData();
   form.append("audio", audioBlob, filename);
   form.append("profile_id", profileId);
   form.append("mode", mode);
+  if (languageCode) form.append("language_code", languageCode);
   const raw = await requestJson<Record<string, unknown>>("/api/voice-notes", {
     method: "POST",
     body: form,
   });
   const noteObj = (raw.voice_note ?? raw) as Record<string, unknown>;
   const openItems = Array.isArray(raw.open_items)
-    ? (raw.open_items as OpenItem[])
+    ? raw.open_items.map((item) => normalizeOpenItem(item as Record<string, unknown>))
     : [];
   return {
     voice_note: normalizeVoiceNote(noteObj),
@@ -284,11 +541,15 @@ export async function getOpenItems(
 ): Promise<OpenItem[]> {
   const params = new URLSearchParams({ profile_id: profileId });
   if (status) params.set("status", status);
-  const data = await requestJson<OpenItem[] | { open_items?: OpenItem[] }>(
+  const data = await requestJson<unknown>(
     `/api/open-items?${params.toString()}`
   );
-  if (Array.isArray(data)) return data;
-  return Array.isArray(data.open_items) ? data.open_items : [];
+  const items = Array.isArray(data)
+    ? data
+    : Array.isArray((data as { open_items?: unknown[] }).open_items)
+      ? (data as { open_items: unknown[] }).open_items
+      : [];
+  return items.map((item) => normalizeOpenItem(item as Record<string, unknown>));
 }
 
 export async function createOpenItem(payload: {
@@ -298,11 +559,12 @@ export async function createOpenItem(payload: {
   item_kind: ItemKind;
   due_hint?: string | null;
 }): Promise<OpenItem> {
-  return requestJson<OpenItem>("/api/open-items", {
+  const raw = await requestJson<Record<string, unknown>>("/api/open-items", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+  return normalizeOpenItem(raw);
 }
 
 export async function updateOpenItem(
@@ -314,11 +576,15 @@ export async function updateOpenItem(
     due_hint?: string | null;
   }
 ): Promise<OpenItem> {
-  return requestJson<OpenItem>(`/api/open-items/${encodeURIComponent(itemId)}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/open-items/${encodeURIComponent(itemId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  return normalizeOpenItem(raw);
 }
 
 export async function getCallCards(profileId: string): Promise<CallCard[]> {
@@ -345,14 +611,14 @@ export async function generateCallCard(profileId: string): Promise<CallCard> {
 
 export async function updateCallCardScript(
   cardId: string,
-  scriptTe: string
+  scriptLocal: string
 ): Promise<CallCard> {
   const raw = await requestJson<Record<string, unknown>>(
     `/api/call-cards/${encodeURIComponent(cardId)}`,
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ script_te: scriptTe }),
+      body: JSON.stringify({ script_te: scriptLocal }),
     }
   );
   const cardObj = (raw.call_card ?? raw) as Record<string, unknown>;
@@ -418,7 +684,7 @@ export async function createTextDebrief(
       ? raw.resolved_item_ids.map(String)
       : [],
     created_items: Array.isArray(raw.created_items)
-      ? (raw.created_items as OpenItem[])
+      ? raw.created_items.map((item) => normalizeOpenItem(item as Record<string, unknown>))
       : [],
   };
 }
@@ -426,11 +692,13 @@ export async function createTextDebrief(
 export async function createAudioDebrief(
   profileId: string,
   audioBlob: Blob,
-  filename: string
+  filename: string,
+  languageCode?: string
 ): Promise<DebriefCreateResponse> {
   const form = new FormData();
   form.append("audio", audioBlob, filename);
   form.append("profile_id", profileId);
+  if (languageCode) form.append("language_code", languageCode);
   const raw = await requestJson<Record<string, unknown>>("/api/debriefs", {
     method: "POST",
     body: form,
@@ -442,7 +710,7 @@ export async function createAudioDebrief(
       ? raw.resolved_item_ids.map(String)
       : [],
     created_items: Array.isArray(raw.created_items)
-      ? (raw.created_items as OpenItem[])
+      ? raw.created_items.map((item) => normalizeOpenItem(item as Record<string, unknown>))
       : [],
   };
 }

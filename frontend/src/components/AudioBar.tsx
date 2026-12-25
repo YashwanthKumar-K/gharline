@@ -5,6 +5,7 @@ interface AudioBarProps {
   src: string;
   modelLabel: string | null;
   speakerLabel: string | null;
+  languageName?: string;
   cacheHit: boolean | null;
   estimatedInr?: number | null;
   latencyMs?: number | null;
@@ -23,6 +24,7 @@ export function AudioBar({
   src,
   modelLabel,
   speakerLabel,
+  languageName,
   cacheHit,
   estimatedInr,
   latencyMs,
@@ -251,7 +253,7 @@ export function AudioBar({
       >
         <Volume2 size={16} strokeWidth={1.75} aria-hidden="true" />
         <span className="type-body-small">
-          {speakerLabel || "Telugu voice"}
+          {speakerLabel || (languageName ? `${languageName} voice` : "Spoken voice")}
         </span>
         {modelLabel ? (
           <span

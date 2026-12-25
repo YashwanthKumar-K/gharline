@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from backend.languages import validate_language_code
 from backend.media import probe_audio_duration
 from backend.sarvam.client import get_sarvam_client
 from backend.telemetry import estimate_stt_inr
@@ -33,6 +34,7 @@ def transcribe_short_audio(
     duration_sec: float | None = None,
 ) -> STTResult:
     """Transcribe <=30s audio via `saaras:v4`, omitting `keyterms` cleanly."""
+    validated_lang = validate_language_code(language_code, allow_unknown=True)
     path = Path(file_path)
     measured_duration = (
         duration_sec if duration_sec is not None else probe_audio_duration(path)
@@ -45,12 +47,12 @@ def transcribe_short_audio(
             file=(path.name, audio_fh),
             model=STT_MODEL_ID,
             mode=mode,
-            language_code=language_code,
+            language_code=validated_lang,
         )
     latency_ms = int(round((time.perf_counter() - started) * 1000))
 
     transcript = (getattr(response, "transcript", None) or "").strip()
-    detected = getattr(response, "language_code", None) or language_code
+    detected = getattr(response, "language_code", None) or validated_lang
     request_id = getattr(response, "request_id", None)
 
     return STTResult(
