@@ -28,7 +28,6 @@ export function SegmentedControl<T extends string>({
     0,
     options.findIndex((opt) => opt.value === value)
   );
-  const count = Math.max(1, options.length);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (disabled || options.length === 0) return;
@@ -51,14 +50,6 @@ export function SegmentedControl<T extends string>({
       className={`segmented-control${fullWidth ? " segmented-control-full" : ""}`}
       onKeyDown={handleKeyDown}
     >
-      <span
-        aria-hidden="true"
-        className="segmented-thumb"
-        style={{
-          width: `calc((100% - 2 * var(--space-1)) / ${count})`,
-          transform: `translateX(calc(${activeIndex} * 100%))`,
-        }}
-      />
       {options.map((opt) => {
         const selected = opt.value === value;
         return (
@@ -73,7 +64,7 @@ export function SegmentedControl<T extends string>({
             onClick={() => onChange(opt.value)}
           >
             {selected ? (
-              <Check size={16} strokeWidth={1.75} aria-hidden="true" />
+              <Check size={16} strokeWidth={2.25} aria-hidden="true" />
             ) : null}
             <span>{opt.label}</span>
           </button>
@@ -83,12 +74,16 @@ export function SegmentedControl<T extends string>({
   );
 }
 
+export function getMemberSwatchIndex(index: number): number {
+  return ((index % 6) + 6) % 6;
+}
+
 function getSwatchIndex(seed: string): number {
   let hash = 0;
   for (let i = 0; i < seed.length; i += 1) {
     hash = (hash * 31 + seed.charCodeAt(i)) | 0;
   }
-  return Math.abs(hash) % 4;
+  return getMemberSwatchIndex(Math.abs(hash));
 }
 
 function getInitial(name: string): string {
@@ -100,19 +95,24 @@ function getInitial(name: string): string {
 interface MonogramAvatarProps {
   name: string;
   seed?: string;
-  size?: "sm" | "md";
+  size?: "sm" | "md" | "lg";
+  colorIndex?: number;
 }
 
 export function MonogramAvatar({
   name,
   seed,
   size = "sm",
+  colorIndex,
 }: MonogramAvatarProps) {
-  const swatch = getSwatchIndex(seed ?? name);
+  const swatch =
+    colorIndex !== undefined
+      ? getMemberSwatchIndex(colorIndex)
+      : getSwatchIndex(seed ?? name);
   return (
     <span
       aria-hidden="true"
-      className={`monogram-avatar monogram-${size} monogram-swatch-${swatch}`}
+      className={`monogram-avatar monogram-${size} member-swatch-${swatch}`}
     >
       {getInitial(name)}
     </span>

@@ -36,7 +36,11 @@ import {
 } from "../api";
 import { AudioBar } from "../components/AudioBar";
 import { Banner } from "../components/Banner";
-import { MonogramAvatar, SegmentedControl } from "../components/Controls";
+import {
+  getMemberSwatchIndex,
+  MonogramAvatar,
+  SegmentedControl,
+} from "../components/Controls";
 import { VoiceRecorder } from "../components/VoiceRecorder";
 import type {
   CallCard,
@@ -705,14 +709,20 @@ export function HomeView({
 
   const memoryCount = profile.memory_count ?? profile.memory_snippets.length;
   const isFallbackSpeaker = Boolean(selectedSpeakerInfo?.isFallback);
+  const activeProfileIndex = Math.max(
+    0,
+    profiles.findIndex((person) => person.id === profile.id)
+  );
+  const activeSwatchIdx = getMemberSwatchIndex(activeProfileIndex);
 
   return (
     <div className="stack-6">
-      {/* Scrollable monogram avatar profile switcher */}
+      {/* Compact member switcher strip */}
       <nav aria-label="Switch active family member" className="profile-strip-bar">
         <div className="profile-strip-scroll">
-          {profiles.map((person) => {
+          {profiles.map((person, index) => {
             const active = person.id === profile.id;
+            const swatchIdx = getMemberSwatchIndex(index);
             const meta = langMap.get(person.language_code);
             const tag =
               meta?.native_name ?? person.native_name ?? meta?.name ?? person.language_code;
@@ -722,20 +732,26 @@ export function HomeView({
               <button
                 key={person.id}
                 type="button"
-                className="profile-pill-btn"
+                className={`pb-profile-tab member-swatch-${swatchIdx}`}
                 aria-pressed={active}
+                data-active={active ? "true" : undefined}
                 onClick={() => onSelectProfile(person.id)}
               >
-                <MonogramAvatar name={person.display_name} seed={person.id} size="sm" />
-                <span className="type-label-large">{person.display_name}</span>
+                <MonogramAvatar
+                  name={person.display_name}
+                  seed={person.id}
+                  size="sm"
+                  colorIndex={swatchIdx}
+                />
+                <span>{person.display_name}</span>
                 <span
                   lang={personHtmlLang !== "en" ? personHtmlLang : undefined}
-                  className="profile-pill-native type-label-small"
+                  className="pb-profile-tab-lang"
                 >
                   {tag}
                 </span>
                 {active ? (
-                  <Check size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <Check size={16} strokeWidth={2.5} aria-hidden="true" />
                 ) : null}
               </button>
             );
@@ -744,67 +760,107 @@ export function HomeView({
 
         <button
           type="button"
-          className="m3-btn m3-btn-text m3-btn-sm"
+          className="m3-btn pb-btn-white"
           onClick={onOpenFamily}
         >
-          <Users size={16} strokeWidth={1.75} aria-hidden="true" />
+          <Users size={18} strokeWidth={2} aria-hidden="true" />
           <span>Family</span>
         </button>
       </nav>
 
-      {/* BAND 1 — Pre-Call Desk: Capture + Open Items | Sticky Paper Call Card */}
-      <div className="home-band">
-        <div className="stack-8" style={{ minWidth: 0 }}>
-          {/* Open editorial lead (single owner of active profile name) */}
-          <section aria-labelledby="home-heading" className="stack-2">
-            <div className="row-wrap" style={{ alignItems: "baseline", gap: "var(--space-3)" }}>
-              <h1 id="home-heading" className="type-headline-large m0">
-                {profile.display_name}
-              </h1>
-              {isIndic && nativeName ? (
-                <span lang={htmlLang} className="type-title-large accent-ink">
-                  {nativeName}
-                </span>
-              ) : null}
-            </div>
+      {/* Full-width Painted-Sign Person Name Banner */}
+      <section
+        aria-labelledby="home-heading"
+        className={`pb-person-banner member-swatch-${activeSwatchIdx}`}
+      >
+        <div
+          className="row-between"
+          style={{ flexWrap: "wrap", gap: "var(--space-4)", alignItems: "center" }}
+        >
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: "var(--space-5)",
+              minWidth: 0,
+              flex: "1 1 18rem",
+            }}
+          >
+            <MonogramAvatar
+              name={profile.display_name}
+              seed={profile.id}
+              size="lg"
+              colorIndex={activeSwatchIdx}
+            />
 
-            <div className="row-wrap muted" style={{ gap: "var(--space-3)" }}>
-              <p className="type-body-medium m0">
-                {profile.relationship ? `${profile.relationship}, ` : ""}
-                {langName} call desk.{" "}
-                {profile.last_call_at
-                  ? `Last call ${formatDateTime(profile.last_call_at)}.`
-                  : "No call logged yet."}
-              </p>
-              {memoryCount > 0 ? (
-                <span className="status-badge type-label-small">
-                  <Bookmark size={16} strokeWidth={1.75} aria-hidden="true" className="accent-ink" />
-                  <span className="tabular-nums">
-                    {memoryCount} {memoryCount === 1 ? "memory" : "memories"}
+            <div style={{ minWidth: 0, flex: "1 1 12rem" }}>
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "baseline",
+                  columnGap: "var(--space-4)",
+                  rowGap: "var(--space-1)",
+                  minWidth: 0,
+                }}
+              >
+                <h1 id="home-heading" className="pb-person-sign m0">
+                  {profile.display_name}
+                </h1>
+                {isIndic && nativeName ? (
+                  <span lang={htmlLang} className="pb-person-native">
+                    {nativeName}
                   </span>
+                ) : null}
+              </div>
+
+              <div className="pb-person-meta">
+                {profile.relationship ? <span>{profile.relationship}</span> : null}
+                <span>{langName} call desk</span>
+                <span>
+                  {profile.last_call_at
+                    ? `Last call ${formatDateTime(profile.last_call_at)}`
+                    : "No call logged yet"}
                 </span>
-              ) : null}
+              </div>
             </div>
-          </section>
+          </div>
 
-          {loadError ? (
-            <Banner tone="error" title="Could not load workspace">
-              {loadError}
-            </Banner>
+          {memoryCount > 0 ? (
+            <span className="pb-memory-stamp tabular-nums">
+              <Bookmark size={18} strokeWidth={2} aria-hidden="true" />
+              <span>
+                {memoryCount} {memoryCount === 1 ? "memory" : "memories"}
+              </span>
+            </span>
           ) : null}
+        </div>
+      </section>
 
-          {/* Elevated Quick Capture Composer Well */}
-          <section id="section-notes" aria-labelledby="capture-heading" className="composer-well">
+      {loadError ? (
+        <Banner tone="error" title="Could not load workspace">
+          {loadError}
+        </Banner>
+      ) : null}
+
+      {/* BAND 1: 60% / 40% Split (Capture + Open Items + Recent Moments | Sticky Cobalt Call Card) */}
+      <div className="pb-desk-grid">
+        {/* Left column (60%) */}
+        <div className="stack-6" style={{ minWidth: 0 }}>
+          {/* Capture Note Block */}
+          <section id="section-notes" aria-labelledby="capture-heading" className="pb-capture-block stack-4">
             <div className="stack-1">
-              <h2 id="capture-heading" className="type-title-medium m0">
+              <h2 id="capture-heading" className="type-title-large m0">
                 Capture a note
               </h2>
-              <p className="type-body-medium m0 muted prose-measure">
+              <p className="type-body-large m0 muted prose-measure">
                 Record a clip or type a line in {languageHint} to pull out open items.
               </p>
             </div>
 
             <VoiceRecorder
+              variant="hero"
               idleLabel="Record voice note"
               uploadLabel="Upload clip"
               languageHint={languageHint}
@@ -814,30 +870,31 @@ export function HomeView({
               onAudioReady={handleAudioNoteReady}
             />
 
-            <form onSubmit={handleSaveTextNote} className="stack-3 composer-textarea-wrap">
-              <label htmlFor={noteInputId} className="type-label-medium muted">
+            <form onSubmit={handleSaveTextNote} className="stack-3">
+              <label htmlFor={noteInputId} className="type-label-large">
                 Or type a note
               </label>
               <textarea
                 id={noteInputId}
-                className="composer-textarea"
+                className="m3-input m3-textarea"
                 lang={detectIndicLang(noteText, htmlLang)}
                 placeholder="Example: Doctor appointment shifted to Monday morning, ask about BP tablets."
                 value={noteText}
                 onChange={(e) => setNoteText(e.target.value)}
                 disabled={noteBusy}
-                rows={2}
+                rows={3}
+                style={{ resize: "none", fontSize: "1rem" }}
               />
               <div style={{ display: "flex", justifyContent: "flex-end" }}>
                 <button
                   type="submit"
-                  className="m3-btn m3-btn-tonal"
+                  className="m3-btn pb-btn-green pb-btn-shadow"
                   disabled={noteBusy || !noteText.trim()}
                   aria-busy={noteBusy}
                 >
                   {noteBusy ? (
                     <>
-                      <Loader2 size={20} strokeWidth={1.75} className="spinner" aria-hidden="true" />
+                      <Loader2 size={20} strokeWidth={2} className="spinner" aria-hidden="true" />
                       <span>Saving note…</span>
                     </>
                   ) : (
@@ -856,155 +913,269 @@ export function HomeView({
             </div>
           </section>
 
-          {/* Hairline-divided Open Items with Sliding Segmented Control */}
-          <section id="section-items" aria-labelledby="items-heading" className="stack-4">
-            <div className="row-between">
-              <h2 id="items-heading" className="type-title-large m0">
-                Open items{" "}
-                <span className="type-body-medium tabular-nums muted" style={{ fontWeight: 400 }}>
-                  ({openCount} open)
+          {/* Open Items Block with Vermilion Header Bar */}
+          <section id="section-items" aria-labelledby="items-heading" className="pb-open-block">
+            <div className="pb-open-header">
+              <div className="row-wrap" style={{ alignItems: "center", gap: "var(--space-3)" }}>
+                <h2 id="items-heading" className="type-title-large m0">
+                  Open items
+                </h2>
+                <span className="pb-open-count tabular-nums">
+                  {openCount} open
                 </span>
-              </h2>
+              </div>
 
               <button
                 type="button"
-                className="m3-btn m3-btn-outlined"
+                className="m3-btn pb-btn-white"
                 onClick={() => setShowAddItem((prev) => !prev)}
                 aria-expanded={showAddItem}
               >
                 {showAddItem ? (
-                  <X size={20} strokeWidth={1.75} aria-hidden="true" />
+                  <X size={20} strokeWidth={2} aria-hidden="true" />
                 ) : (
-                  <Plus size={20} strokeWidth={1.75} aria-hidden="true" />
+                  <Plus size={20} strokeWidth={2} aria-hidden="true" />
                 )}
                 <span>{showAddItem ? "Close form" : "Add item"}</span>
               </button>
             </div>
 
-            <div>
-              <SegmentedControl
-                label="Filter open items"
-                options={ITEM_FILTER_OPTIONS}
-                value={itemFilter}
-                onChange={setItemFilter}
-              />
-            </div>
+            <div className="pb-block-body stack-4">
+              <div>
+                <SegmentedControl
+                  label="Filter open items"
+                  options={ITEM_FILTER_OPTIONS}
+                  value={itemFilter}
+                  onChange={setItemFilter}
+                />
+              </div>
 
-            {showAddItem ? (
-              <form onSubmit={handleAddOpenItem} className="add-item-tray tray-enter">
-                <div className="stack-2">
-                  <label htmlFor={itemTitleEnId} className="type-label-medium">
-                    Summary (English)
-                  </label>
-                  <input
-                    id={itemTitleEnId}
-                    type="text"
-                    className="m3-input"
-                    value={newTitleEn}
-                    onChange={(e) => setNewTitleEn(e.target.value)}
-                    placeholder="Ask whether the clinic rescheduled the visit"
-                    required
-                  />
-                </div>
-
-                <div className="stack-2">
-                  <label htmlFor={itemTitleLocalId} className="type-label-medium">
-                    {isIndic ? `${langName} phrasing (optional)` : "Spoken phrasing (optional)"}
-                  </label>
-                  <input
-                    id={itemTitleLocalId}
-                    type="text"
-                    lang={isIndic ? htmlLang : undefined}
-                    className="m3-input"
-                    value={newTitleLocal}
-                    onChange={(e) => setNewTitleLocal(e.target.value)}
-                    placeholder={`Optional phrasing in ${langName}`}
-                  />
-                </div>
-
-                <div className="form-two-col">
+              {showAddItem ? (
+                <form onSubmit={handleAddOpenItem} className="add-item-tray stack-4">
                   <div className="stack-2">
-                    <label htmlFor={itemKindId} className="type-label-medium">
-                      Kind
-                    </label>
-                    <select
-                      id={itemKindId}
-                      className="m3-input"
-                      value={newKind}
-                      onChange={(e) => setNewKind(e.target.value as ItemKind)}
-                    >
-                      <option value="follow_up">Follow-up</option>
-                      <option value="share_update">Share update</option>
-                      <option value="question">Question</option>
-                      <option value="doc_check">Doc check</option>
-                    </select>
-                  </div>
-
-                  <div className="stack-2">
-                    <label htmlFor={itemDueId} className="type-label-medium">
-                      When (optional)
+                    <label htmlFor={itemTitleEnId} className="type-label-large">
+                      Summary (English)
                     </label>
                     <input
-                      id={itemDueId}
+                      id={itemTitleEnId}
                       type="text"
                       className="m3-input"
-                      value={newDueHint}
-                      onChange={(e) => setNewDueHint(e.target.value)}
-                      placeholder="This Sunday"
+                      value={newTitleEn}
+                      onChange={(e) => setNewTitleEn(e.target.value)}
+                      placeholder="Ask whether the clinic rescheduled the visit"
+                      required
                     />
                   </div>
-                </div>
 
-                <div className="row-wrap">
-                  <button
-                    type="submit"
-                    className="m3-btn m3-btn-primary"
-                    disabled={addingItem}
-                    aria-busy={addingItem}
-                  >
-                    {addingItem ? "Adding…" : "Add open item"}
-                  </button>
-                  <button
-                    type="button"
-                    className="m3-btn m3-btn-text"
-                    onClick={() => setShowAddItem(false)}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            ) : null}
+                  <div className="stack-2">
+                    <label htmlFor={itemTitleLocalId} className="type-label-large">
+                      {isIndic ? `${langName} phrasing (optional)` : "Spoken phrasing (optional)"}
+                    </label>
+                    <input
+                      id={itemTitleLocalId}
+                      type="text"
+                      lang={isIndic ? htmlLang : undefined}
+                      className="m3-input"
+                      value={newTitleLocal}
+                      onChange={(e) => setNewTitleLocal(e.target.value)}
+                      placeholder={`Optional phrasing in ${langName}`}
+                    />
+                  </div>
 
-            {itemError ? (
-              <Banner tone="error" onDismiss={() => setItemError(null)}>
-                {itemError}
-              </Banner>
-            ) : null}
+                  <div className="form-two-col">
+                    <div className="stack-2">
+                      <label htmlFor={itemKindId} className="type-label-large">
+                        Kind
+                      </label>
+                      <select
+                        id={itemKindId}
+                        className="m3-input"
+                        value={newKind}
+                        onChange={(e) => setNewKind(e.target.value as ItemKind)}
+                      >
+                        <option value="follow_up">Follow-up</option>
+                        <option value="share_update">Share update</option>
+                        <option value="question">Question</option>
+                        <option value="doc_check">Doc check</option>
+                      </select>
+                    </div>
+
+                    <div className="stack-2">
+                      <label htmlFor={itemDueId} className="type-label-large">
+                        When (optional)
+                      </label>
+                      <input
+                        id={itemDueId}
+                        type="text"
+                        className="m3-input"
+                        value={newDueHint}
+                        onChange={(e) => setNewDueHint(e.target.value)}
+                        placeholder="This Sunday"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="row-wrap" style={{ gap: "var(--space-3)" }}>
+                    <button
+                      type="submit"
+                      className="m3-btn pb-btn-green pb-btn-shadow"
+                      disabled={addingItem}
+                      aria-busy={addingItem}
+                    >
+                      {addingItem ? "Adding…" : "Add open item"}
+                    </button>
+                    <button
+                      type="button"
+                      className="m3-btn pb-btn-white"
+                      onClick={() => setShowAddItem(false)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              ) : null}
+
+              {itemError ? (
+                <Banner tone="error" onDismiss={() => setItemError(null)}>
+                  {itemError}
+                </Banner>
+              ) : null}
+
+              {loadingData ? (
+                <ListSkeleton rows={3} />
+              ) : filteredItems.length === 0 ? (
+                <p className="type-body-large prose-measure m0 muted">
+                  {itemFilter === "open"
+                    ? "No open items right now. Record a note or add one manually."
+                    : itemFilter === "resolved"
+                      ? "No resolved items yet. Save a post-call debrief to close items."
+                      : "No items saved yet."}
+                </p>
+              ) : (
+                <ul className="hairline-list">
+                  {filteredItems.map((item) => {
+                    const isResolved = item.status === "resolved";
+                    const isDeferred = item.status === "deferred";
+                    const isPending = itemPendingId === item.id;
+                    const nextStatus: ItemStatus = isResolved ? "open" : "resolved";
+                    const showLocal =
+                      Boolean(item.title_local) &&
+                      item.title_local?.trim() !== item.title_en.trim();
+
+                    return (
+                      <li
+                        key={item.id}
+                        className="hairline-row"
+                        style={{
+                          display: "flex",
+                          alignItems: "flex-start",
+                          gap: "var(--space-3)",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className={`pb-item-toggle pb-item-toggle-${item.status}`}
+                          data-state={item.status}
+                          disabled={isPending}
+                          aria-label={
+                            isResolved
+                              ? `Reopen "${item.title_en}"`
+                              : `Mark "${item.title_en}" as resolved`
+                          }
+                          onClick={() => handleUpdateItemStatus(item, nextStatus)}
+                        >
+                          {isPending ? (
+                            <Loader2 size={20} strokeWidth={2} className="spinner" aria-hidden="true" />
+                          ) : isResolved ? (
+                            <CheckCircle2 size={20} strokeWidth={2} aria-hidden="true" />
+                          ) : isDeferred ? (
+                            <Clock size={20} strokeWidth={2} aria-hidden="true" />
+                          ) : (
+                            <Circle size={20} strokeWidth={2.5} aria-hidden="true" />
+                          )}
+                        </button>
+
+                        <div style={{ flex: "1 1 auto", minWidth: 0 }}>
+                          <p
+                            className="type-body-large m0"
+                            style={{
+                              fontWeight: 600,
+                              textDecoration: isResolved ? "line-through" : "none",
+                            }}
+                          >
+                            {item.title_en}
+                          </p>
+                          {showLocal ? (
+                            <p
+                              lang={isIndic ? htmlLang : undefined}
+                              className="type-body-large m0 muted"
+                              style={{ marginTop: "var(--space-1)" }}
+                            >
+                              {item.title_local}
+                            </p>
+                          ) : null}
+                          <div
+                            className="row-wrap"
+                            style={{ marginTop: "var(--space-2)", gap: "var(--space-2)", alignItems: "center" }}
+                          >
+                            <span
+                              className={`pb-status-stamp pb-status-${item.status}`}
+                            >
+                              {ITEM_STATUS_LABELS[item.status]}
+                            </span>
+                            <span className="type-body-medium muted">
+                              {ITEM_KIND_LABELS[item.item_kind] ?? item.item_kind}
+                            </span>
+                            {item.due_hint ? (
+                              <span className="type-body-medium muted">{item.due_hint}</span>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          className="m3-btn pb-btn-white"
+                          disabled={isPending}
+                          onClick={() =>
+                            handleUpdateItemStatus(
+                              item,
+                              isDeferred ? "open" : isResolved ? "open" : "deferred"
+                            )
+                          }
+                        >
+                          {isDeferred || isResolved ? "Reopen" : "Defer"}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </section>
+
+          {/* Recent Moments Block */}
+          <section aria-labelledby="moments-heading" className="pb-moments-block stack-4">
+            <h2 id="moments-heading" className="type-title-large m0 pb-section-rule">
+              Recent moments
+            </h2>
 
             {loadingData ? (
-              <ListSkeleton rows={3} />
-            ) : filteredItems.length === 0 ? (
-              <p className="type-body-medium prose-measure m0 muted">
-                {itemFilter === "open"
-                  ? "No open items right now. Record a note or add one manually."
-                  : itemFilter === "resolved"
-                    ? "No resolved items yet. Save a post-call debrief to close items."
-                    : "No items saved yet."}
+              <ListSkeleton rows={2} />
+            ) : voiceNotes.length === 0 ? (
+              <p className="type-body-large prose-measure m0 muted">
+                Notes you record or type appear here newest first.
               </p>
             ) : (
               <ul className="hairline-list">
-                {filteredItems.map((item) => {
-                  const isResolved = item.status === "resolved";
-                  const isDeferred = item.status === "deferred";
-                  const isPending = itemPendingId === item.id;
-                  const nextStatus: ItemStatus = isResolved ? "open" : "resolved";
-                  const showLocal =
-                    Boolean(item.title_local) &&
-                    item.title_local?.trim() !== item.title_en.trim();
-
+                {voiceNotes.map((note) => {
+                  const detectedLang = detectIndicLang(note.transcript_raw, htmlLang);
+                  const rawNorm = note.transcript_raw.trim().toLowerCase();
+                  const uniqueMoments = note.moments.filter(
+                    (m) => m.trim().toLowerCase() !== rawNorm
+                  );
                   return (
                     <li
-                      key={item.id}
+                      key={note.id}
                       className="hairline-row"
                       style={{
                         display: "flex",
@@ -1012,88 +1183,50 @@ export function HomeView({
                         gap: "var(--space-3)",
                       }}
                     >
-                      <button
-                        type="button"
-                        className="m3-icon-btn item-check-btn"
-                        data-state={item.status}
-                        disabled={isPending}
-                        aria-label={
-                          isResolved
-                            ? `Reopen "${item.title_en}"`
-                            : `Mark "${item.title_en}" as resolved`
-                        }
-                        onClick={() => handleUpdateItemStatus(item, nextStatus)}
-                      >
-                        {isPending ? (
-                          <Loader2 size={20} strokeWidth={1.75} className="spinner" aria-hidden="true" />
-                        ) : isResolved ? (
-                          <CheckCircle2
-                            size={20}
-                            strokeWidth={1.75}
-                            className="item-check-icon-resolved"
-                            aria-hidden="true"
-                          />
-                        ) : isDeferred ? (
-                          <Clock size={20} strokeWidth={1.75} aria-hidden="true" />
+                      <span className="pb-moment-icon" aria-hidden="true">
+                        {note.input_kind === "audio" ? (
+                          <Mic size={18} strokeWidth={2} />
                         ) : (
-                          <Circle size={20} strokeWidth={1.75} aria-hidden="true" />
+                          <FileText size={18} strokeWidth={2} />
                         )}
-                      </button>
+                      </span>
 
-                      <div style={{ flex: "1 1 auto", minWidth: 0 }}>
-                        <p
-                          className="type-body-large m0"
-                          style={{
-                            color: isResolved
-                              ? "var(--color-on-surface-variant)"
-                              : "var(--color-on-surface)",
-                          }}
-                        >
-                          {item.title_en}
-                        </p>
-                        {showLocal ? (
-                          <p
-                            lang={isIndic ? htmlLang : undefined}
-                            className="type-body-medium m0 muted"
-                            style={{ marginTop: "var(--space-1)" }}
-                          >
-                            {item.title_local}
-                          </p>
-                        ) : null}
-                        <div className="row-wrap muted" style={{ marginTop: "var(--space-2)", gap: "var(--space-2)" }}>
-                          <span
-                            className={`type-label-small status-badge${
-                              isResolved
-                                ? " status-badge-resolved"
-                                : isDeferred
-                                  ? " status-badge-deferred"
-                                  : ""
-                            }`}
-                          >
-                            {ITEM_STATUS_LABELS[item.status]}
+                      <div className="stack-2" style={{ minWidth: 0, flex: "1 1 auto" }}>
+                        <div className="row-wrap" style={{ gap: "var(--space-2)", alignItems: "center" }}>
+                          <span className="type-label-large">
+                            {note.input_kind === "audio" ? "Voice note" : "Text note"}
                           </span>
-                          <span className="type-body-small">
-                            {ITEM_KIND_LABELS[item.item_kind] ?? item.item_kind}
+                          <span className="type-body-medium muted">
+                            {formatDateTime(note.created_at)}
                           </span>
-                          {item.due_hint ? (
-                            <span className="type-body-small">{item.due_hint}</span>
+                          {note.stt_model ? (
+                            <span className="mono-data status-badge">
+                              {note.stt_model}
+                            </span>
                           ) : null}
                         </div>
-                      </div>
 
-                      <button
-                        type="button"
-                        className="m3-btn m3-btn-text m3-btn-sm"
-                        disabled={isPending}
-                        onClick={() =>
-                          handleUpdateItemStatus(
-                            item,
-                            isDeferred ? "open" : isResolved ? "open" : "deferred"
-                          )
-                        }
-                      >
-                        {isDeferred || isResolved ? "Reopen" : "Defer"}
-                      </button>
+                        <p
+                          className="type-body-large prose-measure m0"
+                          lang={detectedLang}
+                        >
+                          {note.transcript_raw}
+                        </p>
+
+                        {uniqueMoments.length > 0 ? (
+                          <div className="row-wrap" style={{ gap: "var(--space-2)" }}>
+                            {uniqueMoments.map((moment, idx) => (
+                              <span
+                                key={`${note.id}-m-${idx}`}
+                                className="moment-tag"
+                                lang={detectIndicLang(moment, htmlLang)}
+                              >
+                                {moment}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
                     </li>
                   );
                 })}
@@ -1102,31 +1235,31 @@ export function HomeView({
           </section>
         </div>
 
-        {/* Right sticky column: Signature Paper Call Card ONLY (fits comfortably in viewport) */}
+        {/* Right sticky column (40%): Solid Cobalt Call Card */}
         <aside
           id="section-call-card"
-          className="call-card-paper call-card-sticky"
+          className="pb-call-card pb-sticky-card stack-5"
           aria-labelledby="call-card-heading"
         >
-          <div className="row-between">
+          <div className="row-between" style={{ flexWrap: "wrap", gap: "var(--space-3)" }}>
             <h2 id="call-card-heading" className="type-title-large m0">
               {langName} call card
             </h2>
             <button
               type="button"
-              className={callCard ? "m3-btn m3-btn-tonal" : "m3-btn m3-btn-primary"}
+              className="m3-btn pb-btn-marigold pb-btn-shadow"
               onClick={handleGenerateCallCard}
               disabled={generatingCard || loadingData}
               aria-busy={generatingCard}
             >
               {generatingCard ? (
                 <>
-                  <Loader2 size={20} strokeWidth={1.75} className="spinner" aria-hidden="true" />
+                  <Loader2 size={20} strokeWidth={2} className="spinner" aria-hidden="true" />
                   <span>Generating…</span>
                 </>
               ) : (
                 <>
-                  <RefreshCw size={20} strokeWidth={1.75} aria-hidden="true" />
+                  <RefreshCw size={20} strokeWidth={2} aria-hidden="true" />
                   <span>{callCard ? "Regenerate" : "Generate card"}</span>
                 </>
               )}
@@ -1143,34 +1276,36 @@ export function HomeView({
 
           {loadingData ? (
             <div className="stack-4" aria-busy="true" aria-label="Loading call card">
-              <div className="skeleton-block" style={{ height: "4rem" }} />
-              <div className="skeleton-block" style={{ height: "4rem" }} />
-              <div className="skeleton-block" style={{ height: "7rem" }} />
+              <div className="skeleton-block pb-call-skeleton" style={{ height: "4rem" }} />
+              <div className="skeleton-block pb-call-skeleton" style={{ height: "4rem" }} />
+              <div className="skeleton-block pb-call-skeleton" style={{ height: "7rem" }} />
             </div>
           ) : !callCard ? (
-            <p className="type-body-medium m0 muted">
-              Generate a calm {langName} call card from {profile.display_name}&apos;s open items and recent moments, then read it aloud before calling.
+            <p className="type-body-large m0" style={{ lineHeight: 1.55 }}>
+              Generate a {langName} call card from {profile.display_name}&apos;s open items and recent moments, then read it aloud before calling.
             </p>
           ) : (
             <div className="stack-5">
               {callCard.openers.length > 0 ? (
                 <div className="stack-2">
-                  <h3 className="type-title-small m0">Conversation openers</h3>
-                  <div className="stack-2">
+                  <h3 className="type-title-medium m0 pb-call-rule" style={{ paddingBottom: "var(--space-2)" }}>
+                    Conversation openers
+                  </h3>
+                  <div>
                     {callCard.openers.slice(0, 3).map((opener, idx) => {
                       const showEnSubtitle =
                         Boolean(opener.en) &&
                         opener.en.trim() !== opener.local.trim();
                       return (
-                        <div key={`opener-${idx}`} className="opener-quote">
+                        <div key={`opener-${idx}`} className="pb-call-rule pb-call-opener">
                           <p
                             lang={isIndic ? htmlLang : undefined}
-                            className="type-body-large m0"
+                            className="pb-call-opener-local m0"
                           >
                             {opener.local}
                           </p>
                           {showEnSubtitle ? (
-                            <p className="type-body-medium m0 muted">
+                            <p className="pb-call-opener-en m0">
                               {opener.en}
                             </p>
                           ) : null}
@@ -1183,27 +1318,28 @@ export function HomeView({
 
               {/* Inline-editable spoken script */}
               <div className="stack-2">
-                <label htmlFor={scriptLocalId} className="type-title-small">
+                <label htmlFor={scriptLocalId} className="type-title-medium">
                   Spoken script ({langName})
                 </label>
                 <textarea
                   id={scriptLocalId}
                   lang={isIndic ? htmlLang : undefined}
-                  className="m3-input m3-textarea"
+                  className="m3-input m3-textarea pb-call-input"
                   rows={7}
                   value={scriptDraft}
                   onChange={(e) => setScriptDraft(e.target.value)}
                   disabled={savingScript}
+                  style={{ fontSize: "1rem" }}
                 />
                 {scriptDirty ? (
-                  <div className="stack-2 tray-enter">
-                    <p className="type-body-small m0 muted">
+                  <div className="stack-3">
+                    <p className="type-body-medium m0">
                       Saving edits clears previous audio so playback matches your updated script.
                     </p>
-                    <div className="row-wrap">
+                    <div className="row-wrap" style={{ gap: "var(--space-3)" }}>
                       <button
                         type="button"
-                        className="m3-btn m3-btn-primary"
+                        className="m3-btn pb-btn-marigold pb-btn-shadow"
                         onClick={handleSaveScript}
                         disabled={savingScript}
                         aria-busy={savingScript}
@@ -1212,7 +1348,7 @@ export function HomeView({
                       </button>
                       <button
                         type="button"
-                        className="m3-btn m3-btn-text"
+                        className="m3-btn pb-btn-white"
                         onClick={() => setScriptDraft(callCard.script_local)}
                         disabled={savingScript}
                       >
@@ -1223,16 +1359,16 @@ export function HomeView({
                 ) : null}
               </div>
 
-              {/* Speaker select + Read card aloud */}
-              <div className="stack-3">
+              {/* Voice selector + Read card aloud */}
+              <div className="stack-3 pb-call-rule-top">
                 <div className="stack-2">
-                  <label htmlFor={speakerSelectId} className="type-label-medium">
+                  <label htmlFor={speakerSelectId} className="type-label-large">
                     {langName} voice
                     {speakersLoading ? " (loading…)" : ""}
                   </label>
                   <select
                     id={speakerSelectId}
-                    className="m3-input"
+                    className="m3-input pb-call-input"
                     value={selectedSpeaker}
                     onChange={(e) => setSelectedSpeaker(e.target.value)}
                     disabled={readingAloud || speakersLoading || speakerChoices.length === 0}
@@ -1244,51 +1380,43 @@ export function HomeView({
                     ))}
                   </select>
                   {isFallbackSpeaker ? (
-                    <p
-                      className="type-body-small m0"
-                      style={{
-                        display: "flex",
-                        alignItems: "flex-start",
-                        gap: "var(--space-2)",
-                        color: "var(--color-warning)",
-                      }}
-                    >
+                    <div className="pb-call-warning" role="note">
                       <AlertTriangle
-                        size={16}
-                        strokeWidth={1.75}
+                        size={18}
+                        strokeWidth={2}
                         aria-hidden="true"
                         style={{ flexShrink: 0 }}
                       />
                       <span>
                         Using a fallback voice persona because native {langName} voices are not listed in this catalog yet.
                       </span>
-                    </p>
+                    </div>
                   ) : null}
                 </div>
 
-                <div className="row-between">
+                <div className="row-between" style={{ flexWrap: "wrap", gap: "var(--space-3)" }}>
                   <button
                     type="button"
-                    className="m3-btn m3-btn-primary"
+                    className="m3-btn pb-btn-marigold pb-btn-shadow"
                     onClick={handleReadAloud}
                     disabled={readingAloud || savingScript || speakersLoading}
                     aria-busy={readingAloud}
                   >
                     {readingAloud ? (
                       <>
-                        <Loader2 size={20} strokeWidth={1.75} className="spinner" aria-hidden="true" />
+                        <Loader2 size={20} strokeWidth={2} className="spinner" aria-hidden="true" />
                         <span>Preparing audio…</span>
                       </>
                     ) : (
                       <>
-                        <Volume2 size={20} strokeWidth={1.75} aria-hidden="true" />
+                        <Volume2 size={20} strokeWidth={2} aria-hidden="true" />
                         <span>Read card aloud</span>
                       </>
                     )}
                   </button>
 
                   {!audioUrl ? (
-                    <span className="mono-data type-body-small muted">
+                    <span className="mono-data pb-call-model-tag">
                       {ttsModelLabel}
                     </span>
                   ) : null}
@@ -1296,192 +1424,133 @@ export function HomeView({
               </div>
 
               {audioUrl ? (
-                <AudioBar
-                  src={audioUrl}
-                  modelLabel={audioMeta.modelLabel}
-                  speakerLabel={audioMeta.speakerLabel}
-                  languageName={langName}
-                  cacheHit={audioMeta.cacheHit}
-                  estimatedInr={audioMeta.estimatedInr}
-                  latencyMs={audioMeta.latencyMs}
-                  autoPlaySignal={audioMeta.playSignal}
-                />
+                <div className="pb-call-rule-top">
+                  <AudioBar
+                    src={audioUrl}
+                    modelLabel={audioMeta.modelLabel}
+                    speakerLabel={audioMeta.speakerLabel}
+                    languageName={langName}
+                    cacheHit={audioMeta.cacheHit}
+                    estimatedInr={audioMeta.estimatedInr}
+                    latencyMs={audioMeta.latencyMs}
+                    autoPlaySignal={audioMeta.playSignal}
+                  />
+                </div>
               ) : null}
             </div>
           )}
         </aside>
       </div>
 
-      {/* BAND 2 — Separated History & Post-Call Loop: Moments Timeline | Debrief Station */}
-      <div className="home-band home-band-divider">
-        {/* Recent Moments Timeline */}
-        <section aria-labelledby="moments-heading" className="stack-5" style={{ minWidth: 0 }}>
-          <h2 id="moments-heading" className="type-title-large m0">
-            Recent moments
+      {/* BAND 2: Full-width Post-Call Debrief Block with Green Header Strip */}
+      <section id="section-debrief" aria-labelledby="debrief-heading" className="pb-debrief-block">
+        <div className="pb-debrief-header">
+          <h2 id="debrief-heading" className="type-title-large m0">
+            Post-call debrief
           </h2>
+          <p className="type-body-large m0">
+            After you call, record or type what came up to resolve items and queue next follow-ups.
+          </p>
+        </div>
 
-          {loadingData ? (
-            <ListSkeleton rows={2} />
-          ) : voiceNotes.length === 0 ? (
-            <p className="type-body-medium prose-measure m0 muted">
-              Notes you record or type appear here newest first.
-            </p>
-          ) : (
-            <ul className="timeline-list">
-              {voiceNotes.map((note) => {
-                const detectedLang = detectIndicLang(note.transcript_raw, htmlLang);
-                const rawNorm = note.transcript_raw.trim().toLowerCase();
-                const uniqueMoments = note.moments.filter(
-                  (m) => m.trim().toLowerCase() !== rawNorm
-                );
-                return (
-                  <li key={note.id} className="timeline-row">
-                    <div className="timeline-gutter" aria-hidden="true">
-                      <span className="timeline-icon">
-                        {note.input_kind === "audio" ? (
-                          <Mic size={16} strokeWidth={1.75} />
-                        ) : (
-                          <FileText size={16} strokeWidth={1.75} />
-                        )}
-                      </span>
-                    </div>
-
-                    <div className="stack-2" style={{ minWidth: 0 }}>
-                      <div className="row-wrap muted" style={{ gap: "var(--space-2)" }}>
-                        <span className="type-label-medium" style={{ color: "var(--color-on-surface)" }}>
-                          {note.input_kind === "audio" ? "Voice note" : "Text note"}
-                        </span>
-                        <span className="type-body-small">
-                          {formatDateTime(note.created_at)}
-                        </span>
-                        {note.stt_model ? (
-                          <span className="mono-data type-body-small status-badge">
-                            {note.stt_model}
-                          </span>
-                        ) : null}
-                      </div>
-
-                      <p
-                        className="type-body-large prose-measure m0"
-                        lang={detectedLang}
-                      >
-                        {note.transcript_raw}
-                      </p>
-
-                      {uniqueMoments.length > 0 ? (
-                        <div className="row-wrap" style={{ gap: "var(--space-2)" }}>
-                          {uniqueMoments.map((moment, idx) => (
-                            <span
-                              key={`${note.id}-m-${idx}`}
-                              className="moment-tag type-body-small"
-                              lang={detectIndicLang(moment, htmlLang)}
-                            >
-                              {moment}
-                            </span>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-
-        {/* Dedicated Post-Call Debrief Station */}
-        <section id="section-debrief" aria-labelledby="debrief-heading" className="debrief-well">
-          <div className="stack-1">
-            <h2 id="debrief-heading" className="type-title-large m0">
-              Post-call debrief
-            </h2>
-            <p className="type-body-medium m0 muted">
-              After you call, record or type what came up to resolve items and queue next follow-ups.
-            </p>
-          </div>
-
-          <VoiceRecorder
-            idleLabel="Record debrief"
-            uploadLabel="Upload debrief"
-            languageHint={languageHint}
-            busy={debriefBusy}
-            busyLabel="Saving debrief…"
-            maxSeconds={30}
-            onAudioReady={handleAudioDebriefReady}
-          />
-
-          <form onSubmit={handleSaveTextDebrief} className="stack-3">
-            <div className="stack-2">
-              <label htmlFor={debriefInputId} className="type-label-medium muted">
-                Or type a debrief
-              </label>
-              <textarea
-                id={debriefInputId}
-                className="m3-input m3-textarea"
-                lang={detectIndicLang(debriefText, htmlLang)}
-                rows={3}
-                placeholder="Example: Finished discussing the medicine refill. Next week ask about the train ticket."
-                value={debriefText}
-                onChange={(e) => setDebriefText(e.target.value)}
-                disabled={debriefBusy}
+        <div className="pb-block-body stack-5">
+          <div className="pb-debrief-grid">
+            <div className="stack-4" style={{ minWidth: 0 }}>
+              <VoiceRecorder
+                variant="compact"
+                idleLabel="Record debrief"
+                uploadLabel="Upload debrief"
+                languageHint={languageHint}
+                busy={debriefBusy}
+                busyLabel="Saving debrief…"
+                maxSeconds={30}
+                onAudioReady={handleAudioDebriefReady}
               />
+
+              <form onSubmit={handleSaveTextDebrief} className="stack-3">
+                <div className="stack-2">
+                  <label htmlFor={debriefInputId} className="type-label-large">
+                    Or type a debrief
+                  </label>
+                  <textarea
+                    id={debriefInputId}
+                    className="m3-input m3-textarea"
+                    lang={detectIndicLang(debriefText, htmlLang)}
+                    rows={3}
+                    placeholder="Example: Finished discussing the medicine refill. Next week ask about the train ticket."
+                    value={debriefText}
+                    onChange={(e) => setDebriefText(e.target.value)}
+                    disabled={debriefBusy}
+                    style={{ resize: "none", fontSize: "1rem" }}
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="m3-btn pb-btn-green pb-btn-shadow"
+                  disabled={debriefBusy || !debriefText.trim()}
+                  aria-busy={debriefBusy}
+                  style={{ alignSelf: "flex-start" }}
+                >
+                  {debriefBusy ? "Saving debrief…" : "Save debrief"}
+                </button>
+              </form>
+
+              <div aria-live="polite">
+                {debriefNotice ? (
+                  <Banner tone={debriefNotice.tone} onDismiss={() => setDebriefNotice(null)}>
+                    {debriefNotice.text}
+                  </Banner>
+                ) : null}
+              </div>
             </div>
 
-            <button
-              type="submit"
-              className="m3-btn m3-btn-tonal"
-              disabled={debriefBusy || !debriefText.trim()}
-              aria-busy={debriefBusy}
-              style={{ alignSelf: "flex-start" }}
-            >
-              {debriefBusy ? "Saving debrief…" : "Save debrief"}
-            </button>
-          </form>
+            <div className="stack-3" style={{ minWidth: 0 }}>
+              <h3 className="type-title-medium m0 pb-section-rule">
+                Recent debriefs
+              </h3>
 
-          <div aria-live="polite">
-            {debriefNotice ? (
-              <Banner tone={debriefNotice.tone} onDismiss={() => setDebriefNotice(null)}>
-                {debriefNotice.text}
-              </Banner>
-            ) : null}
-          </div>
-
-          {loadingData ? (
-            <ListSkeleton rows={1} />
-          ) : debriefs.length > 0 ? (
-            <div className="stack-2">
-              <h3 className="type-title-small m0">Recent debriefs</h3>
-              <ul className="hairline-list">
-                {debriefs.slice(0, 5).map((entry) => {
-                  const showLocalSummary =
-                    Boolean(entry.summary_local) &&
-                    entry.summary_local?.trim() !== entry.summary_en.trim();
-                  return (
-                    <li key={entry.id} className="hairline-row stack-1">
-                      <p className="type-body-small m0 muted">
-                        {formatDateTime(entry.created_at)}
-                      </p>
-                      <p className="type-body-medium m0">{entry.summary_en}</p>
-                      {showLocalSummary ? (
-                        <p
-                          lang={isIndic ? htmlLang : undefined}
-                          className="type-body-medium m0 muted"
-                        >
-                          {entry.summary_local}
+              {loadingData ? (
+                <ListSkeleton rows={1} />
+              ) : debriefs.length === 0 ? (
+                <p className="type-body-large m0 muted">
+                  Saved debriefs will appear here newest first.
+                </p>
+              ) : (
+                <ul className="hairline-list">
+                  {debriefs.slice(0, 5).map((entry) => {
+                    const showLocalSummary =
+                      Boolean(entry.summary_local) &&
+                      entry.summary_local?.trim() !== entry.summary_en.trim();
+                    return (
+                      <li key={entry.id} className="hairline-row stack-1">
+                        <p className="type-body-medium m0 muted">
+                          {formatDateTime(entry.created_at)}
                         </p>
-                      ) : null}
-                      <p className="type-body-small tabular-nums m0 muted">
-                        Resolved {entry.resolved_item_ids.length}, added{" "}
-                        {entry.created_item_ids.length}
-                      </p>
-                    </li>
-                  );
-                })}
-              </ul>
+                        <p className="type-body-large m0" style={{ fontWeight: 600 }}>
+                          {entry.summary_en}
+                        </p>
+                        {showLocalSummary ? (
+                          <p
+                            lang={isIndic ? htmlLang : undefined}
+                            className="type-body-large m0 muted"
+                          >
+                            {entry.summary_local}
+                          </p>
+                        ) : null}
+                        <p className="type-body-medium tabular-nums m0 muted">
+                          Resolved {entry.resolved_item_ids.length}, added{" "}
+                          {entry.created_item_ids.length}
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
-          ) : null}
-        </section>
-      </div>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

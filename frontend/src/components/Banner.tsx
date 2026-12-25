@@ -10,90 +10,65 @@ interface BannerProps {
   className?: string;
 }
 
-const TONE_STYLES: Record<
+const TONE_META: Record<
   BannerTone,
   {
-    bg: string;
-    fg: string;
+    className: string;
     icon: typeof Info;
     role: "alert" | "status";
   }
 > = {
   info: {
-    bg: "var(--color-surface-container)",
-    fg: "var(--color-on-surface)",
+    className: "pb-banner-info",
     icon: Info,
     role: "status",
   },
   success: {
-    bg: "var(--color-success-container)",
-    fg: "var(--color-on-success-container)",
+    className: "pb-banner-success",
     icon: CheckCircle2,
     role: "status",
   },
   warning: {
-    bg: "var(--color-warning-container)",
-    fg: "var(--color-on-warning-container)",
+    className: "pb-banner-warning",
     icon: AlertTriangle,
     role: "status",
   },
   error: {
-    bg: "var(--color-error-container)",
-    fg: "var(--color-on-error-container)",
+    className: "pb-banner-error",
     icon: AlertCircle,
     role: "alert",
   },
 };
 
 export function Banner({ tone, title, children, onDismiss, className }: BannerProps) {
-  const style = TONE_STYLES[tone];
-  const Icon = style.icon;
+  const meta = TONE_META[tone];
+  const Icon = meta.icon;
 
   return (
     <div
-      role={style.role}
-      className={className ? `banner-enter ${className}` : "banner-enter"}
-      style={{
-        display: "flex",
-        alignItems: "flex-start",
-        gap: "var(--space-3)",
-        padding: "var(--space-3) var(--space-4)",
-        borderRadius: "var(--radius-sm)",
-        backgroundColor: style.bg,
-        color: style.fg,
-      }}
+      role={meta.role}
+      className={`pb-banner ${meta.className}${className ? ` ${className}` : ""}`}
     >
       <Icon
         size={20}
-        strokeWidth={1.75}
+        strokeWidth={2}
         aria-hidden="true"
-        style={{ flexShrink: 0, marginTop: "var(--space-0)" }}
+        className="pb-banner-icon"
       />
-      <div style={{ flex: "1 1 auto", minWidth: 0 }}>
+      <div className="pb-banner-body">
         {title ? (
-          <p
-            className="type-title-small"
-            style={{ margin: "var(--space-0)", marginBottom: "var(--space-1)" }}
-          >
-            {title}
-          </p>
+          <p className="type-title-small m0 pb-banner-title">{title}</p>
         ) : null}
-        <div className="type-body-medium" style={{ margin: "var(--space-0)" }}>
-          {children}
-        </div>
+        <div className="type-body-medium m0">{children}</div>
       </div>
       {onDismiss ? (
         <button
           type="button"
-          className="m3-icon-btn"
+          className="pb-banner-dismiss"
           aria-label="Dismiss message"
           onClick={onDismiss}
-          style={{
-            color: style.fg,
-            margin: "calc(var(--space-2) * -1)",
-          }}
         >
-          <X size={20} strokeWidth={1.75} aria-hidden="true" />
+          <X size={20} strokeWidth={2} aria-hidden="true" />
         </button>
       ) : null}
     </div>

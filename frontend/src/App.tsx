@@ -35,27 +35,23 @@ function resolveTheme(pref: ThemePref): "light" | "dark" {
 function BootSkeleton() {
   return (
     <div className="stack-6" aria-busy="true" aria-label="Loading workspace">
-      <div className="row-wrap" style={{ paddingBottom: "var(--space-4)", borderBottom: "1px solid var(--color-outline-variant)" }}>
-        <div className="skeleton-block" style={{ width: "8rem", height: "var(--size-touch-min)", borderRadius: "var(--radius-full)" }} />
-        <div className="skeleton-block" style={{ width: "8rem", height: "var(--size-touch-min)", borderRadius: "var(--radius-full)" }} />
+      <div className="skeleton-strip">
+        <div className="skeleton-block skeleton-tab" />
+        <div className="skeleton-block skeleton-tab" />
       </div>
-      <div className="home-band">
+      <div className="skeleton-block skeleton-banner" />
+      <div className="pb-desk-grid">
         <div className="stack-6">
-          <div className="stack-2">
-            <div className="skeleton-line skeleton-line-lg" style={{ width: "12rem" }} />
-            <div className="skeleton-line" style={{ width: "20rem", maxWidth: "100%" }} />
-          </div>
-          <div className="skeleton-block" style={{ height: "14rem" }} />
-          <div className="skeleton-block" style={{ height: "10rem" }} />
+          <div className="skeleton-block skeleton-capture" />
+          <div className="skeleton-block skeleton-items" />
         </div>
-        <div className="skeleton-block" style={{ height: "24rem" }} />
+        <div className="skeleton-block skeleton-card" />
       </div>
     </div>
   );
 }
 
 export function App() {
-  const [scrolled, setScrolled] = useState(false);
   const [activeView, setActiveView] = useState<PrimaryView>("desk");
   const [openAddProfileOnMount, setOpenAddProfileOnMount] = useState(false);
   const [themePref, setThemePref] = useState<ThemePref>(() => {
@@ -154,12 +150,6 @@ export function App() {
     loadBootstrap();
   }, [loadBootstrap]);
 
-  useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 4);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
-
   const activeProfile = useMemo(() => {
     if (profiles.length === 0) return null;
     if (!activeProfileId) return profiles[0];
@@ -253,18 +243,11 @@ export function App() {
         Skip to main content
       </a>
 
-      {/* Committed deep-pine tablet 80px rail / desktop 240px sidebar */}
+      {/* Solid Cobalt tablet 80px rail / desktop 240px sidebar */}
       <nav className="app-nav-desktop" aria-label="Primary">
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "var(--space-3)",
-            padding: "var(--space-0) var(--space-1)",
-          }}
-        >
+        <div className="shell-brand-row">
           <span aria-hidden="true" className="shell-brand-badge">
-            <PhoneCall size={20} strokeWidth={1.75} />
+            <PhoneCall size={20} strokeWidth={2.25} />
           </span>
           <span className="sidebar-brand-text brand-wordmark">GharLine</span>
         </div>
@@ -277,7 +260,7 @@ export function App() {
             onClick={() => setActiveView("desk")}
             className={`sidebar-nav-item${activeView === "desk" ? " sidebar-nav-item-active" : ""}`}
           >
-            <PhoneCall size={24} strokeWidth={1.75} aria-hidden="true" />
+            <PhoneCall size={20} strokeWidth={2.25} aria-hidden="true" />
             <span className="sidebar-nav-label type-label-large">Call desk</span>
           </button>
 
@@ -288,27 +271,37 @@ export function App() {
             onClick={() => setActiveView("family")}
             className={`sidebar-nav-item${activeView === "family" ? " sidebar-nav-item-active" : ""}`}
           >
-            <Users size={24} strokeWidth={1.75} aria-hidden="true" />
+            <Users size={20} strokeWidth={2.25} aria-hidden="true" />
             <span className="sidebar-nav-label type-label-large">Family</span>
           </button>
         </div>
 
         <div className="shell-footer stack-3">
-          <button
-            type="button"
-            className="shell-theme-btn"
-            onClick={toggleTheme}
-            aria-label={`Switch to ${effectiveTheme === "dark" ? "light" : "dark"} theme`}
-          >
-            {effectiveTheme === "dark" ? (
-              <Sun size={16} strokeWidth={1.75} aria-hidden="true" />
-            ) : (
-              <Moon size={16} strokeWidth={1.75} aria-hidden="true" />
-            )}
-            <span className="sidebar-nav-label type-label-medium">
-              {effectiveTheme === "dark" ? "Light theme" : "Dark theme"}
-            </span>
-          </button>
+          <div className="shell-footer-controls">
+            <button
+              type="button"
+              className="shell-theme-btn"
+              onClick={toggleTheme}
+              aria-label={`Switch to ${effectiveTheme === "dark" ? "light" : "dark"} theme`}
+            >
+              {effectiveTheme === "dark" ? (
+                <Sun size={16} strokeWidth={2} aria-hidden="true" />
+              ) : (
+                <Moon size={16} strokeWidth={2} aria-hidden="true" />
+              )}
+              <span className="sidebar-nav-label type-label-medium">
+                {effectiveTheme === "dark" ? "Light" : "Dark"}
+              </span>
+            </button>
+            <div className="telemetry-desktop-slot">
+              <TelemetryPill
+                summary={telemetry}
+                loading={telemetryLoading}
+                onRefresh={refreshTelemetry}
+                placement="sidebar-up"
+              />
+            </div>
+          </div>
           <p className="shell-lang-meta type-body-small m0 tabular-nums">
             {languages.length > 0
               ? `${languages.length} Indian languages ready`
@@ -319,17 +312,12 @@ export function App() {
 
       {/* Main workspace column */}
       <div className="app-main-col">
-        <header
-          className={`app-topbar${scrolled ? " app-topbar-scrolled" : ""}`}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", minWidth: 0 }}>
-            <span className="topbar-brand-mobile type-title-medium">
-              <PhoneCall
-                size={20}
-                strokeWidth={1.75}
-                aria-hidden="true"
-                className="accent-ink"
-              />
+        <header className="app-topbar">
+          <div className="topbar-left">
+            <span className="topbar-brand-mobile">
+              <span aria-hidden="true" className="shell-brand-badge shell-brand-badge-sm">
+                <PhoneCall size={16} strokeWidth={2.25} />
+              </span>
               <span className="brand-wordmark">GharLine</span>
             </span>
             <span className="topbar-page-desktop type-title-medium">
@@ -337,30 +325,33 @@ export function App() {
             </span>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
+          <div className="topbar-right">
             <button
               type="button"
-              className="m3-icon-btn topbar-theme-btn"
+              className="topbar-theme-btn"
               onClick={toggleTheme}
               aria-label={`Switch to ${effectiveTheme === "dark" ? "light" : "dark"} theme`}
             >
               {effectiveTheme === "dark" ? (
-                <Sun size={20} strokeWidth={1.75} aria-hidden="true" />
+                <Sun size={20} strokeWidth={2} aria-hidden="true" />
               ) : (
-                <Moon size={20} strokeWidth={1.75} aria-hidden="true" />
+                <Moon size={20} strokeWidth={2} aria-hidden="true" />
               )}
             </button>
-            <TelemetryPill
-              summary={telemetry}
-              loading={telemetryLoading}
-              onRefresh={refreshTelemetry}
-            />
+            <div className="telemetry-mobile-slot">
+              <TelemetryPill
+                summary={telemetry}
+                loading={telemetryLoading}
+                onRefresh={refreshTelemetry}
+                placement="top-right"
+              />
+            </div>
           </div>
         </header>
 
         <main id="main-content" className="app-content">
           {apiKeyMissing ? (
-            <div style={{ marginBottom: "var(--space-6)" }}>
+            <div className="app-banner-gap">
               <Banner tone="warning" title="API key not configured">
                 Set SARVAM_API_KEY in the backend environment to enable transcription, call card generation, and native-language read-aloud.
               </Banner>
@@ -370,21 +361,20 @@ export function App() {
           {bootLoading ? (
             <BootSkeleton />
           ) : bootError ? (
-            <div className="stack-4" style={{ maxWidth: "48ch" }}>
+            <div className="stack-4 app-status-measure">
               <Banner tone="error" title="Backend unavailable">
                 {bootError}
               </Banner>
               <button
                 type="button"
-                className="m3-btn m3-btn-primary"
+                className="pb-btn pb-btn-cobalt app-align-start"
                 onClick={loadBootstrap}
-                style={{ alignSelf: "flex-start" }}
               >
                 Retry connection
               </button>
             </div>
           ) : (
-            <div key={activeView} className="view-enter">
+            <div key={activeView}>
               {activeView === "family" ? (
                 <ProfilesView
                   profiles={profiles}
@@ -400,17 +390,17 @@ export function App() {
                   onProfilesChanged={refreshProfiles}
                 />
               ) : !activeProfile ? (
-                <section className="stack-4" style={{ alignItems: "flex-start", maxWidth: "48ch" }}>
+                <section className="stack-4 app-status-measure">
                   <h1 className="type-headline-large m0">Call desk</h1>
                   <Banner tone="info" title="No family profiles yet">
                     Add your first family member with their preferred Indian language to start capturing notes and generating call cards.
                   </Banner>
                   <button
                     type="button"
-                    className="m3-btn m3-btn-primary"
+                    className="pb-btn pb-btn-cobalt app-align-start"
                     onClick={handleOpenAddFirstMember}
                   >
-                    <Plus size={20} strokeWidth={1.75} aria-hidden="true" />
+                    <Plus size={20} strokeWidth={2.25} aria-hidden="true" />
                     <span>Add family member</span>
                   </button>
                 </section>
@@ -433,7 +423,7 @@ export function App() {
         </main>
       </div>
 
-      {/* Compact mobile bottom navigation */}
+      {/* Cobalt mobile bottom navigation */}
       <nav className="app-bottom-nav" aria-label="Primary sections">
         <button
           type="button"
@@ -441,8 +431,8 @@ export function App() {
           aria-current={activeView === "desk" ? "page" : undefined}
           onClick={() => setActiveView("desk")}
         >
-          <PhoneCall size={24} strokeWidth={1.75} aria-hidden="true" />
-          <span className="type-label-small">Call desk</span>
+          <PhoneCall size={20} strokeWidth={2.25} aria-hidden="true" />
+          <span className="type-label-medium">Call desk</span>
         </button>
         <button
           type="button"
@@ -450,8 +440,8 @@ export function App() {
           aria-current={activeView === "family" ? "page" : undefined}
           onClick={() => setActiveView("family")}
         >
-          <Users size={24} strokeWidth={1.75} aria-hidden="true" />
-          <span className="type-label-small">Family</span>
+          <Users size={20} strokeWidth={2.25} aria-hidden="true" />
+          <span className="type-label-medium">Family</span>
         </button>
       </nav>
     </div>

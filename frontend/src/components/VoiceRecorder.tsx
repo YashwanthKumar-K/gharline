@@ -10,7 +10,21 @@ interface VoiceRecorderProps {
   busyLabel?: string;
   disabled?: boolean;
   maxSeconds?: number;
+  variant?: "hero" | "compact";
   onAudioReady: (blob: Blob, filename: string) => void;
+}
+
+const BAR_COUNT = 28;
+const FFT_SIZE = 256;
+const SMOOTHING = 0.75;
+const REDUCED_MOTION_INTERVAL_MS = 250;
+
+type AudioContextConstructor = typeof AudioContext;
+
+function getAudioContextConstructor(): AudioContextConstructor | undefined {
+  if (typeof window === "undefined") return undefined;
+  const win = window as Window & { webkitAudioContext?: AudioContextConstructor };
+  return window.AudioContext || win.webkitAudioContext;
 }
 
 function pickSupportedMimeType(): string | undefined {
@@ -39,6 +53,28 @@ function formatElapsed(seconds: number): string {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState<boolean>(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return false;
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const handleChange = (event: MediaQueryListEvent) => setReduced(event.matches);
+    setReduced(mq.matches);
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", handleChange);
+      return () => mq.removeEventListener("change", handleChange);
+    }
+    mq.addListener(handleChange);
+    return () => mq.removeListener(handleChange);
+  }, []);
+
+  return reduced;
+}
+
 export function VoiceRecorder({
   idleLabel,
   uploadLabel = "Upload audio",
@@ -47,53 +83,250 @@ export function VoiceRecorder({
   busyLabel = "Processing audio…",
   disabled = false,
   maxSeconds = 30,
+  variant = "hero",
   onAudioReady,
 }: VoiceRecorderProps) {
   const [recording, setRecording] = useState(false);
+  const [hasAnalyser, setHasAnalyser] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [autoStopped, setAutoStopped] = useState(false);
 
+  const reducedMotion = usePrefersReducedMotion();
+
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const reducedTimerRef = useRef<number | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const meterRef = useRef<HTMLDivElement | null>(null);
+  const meterFillRef = useRef<HTMLDivElement | null>(null);
+  const mountedRef = useRef(true);
+
+  const stopVisualLoops = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (reducedTimerRef.current !== null) {
+      window.clearInterval(reducedTimerRef.current);
+      reducedTimerRef.current = null;
+    }
+  }, []);
 
   const cleanupStream = useCallback(() => {
     if (timerRef.current !== null) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
+
+    stopVisualLoops();
+
+    const sourceNode = sourceNodeRef.current;
+    sourceNodeRef.current = null;
+    if (sourceNode) {
+      try {
+        sourceNode.disconnect();
+      } catch {
+        // Ignore disconnect errors on torn-down nodes.
+      }
+    }
+
+    const analyserNode = analyserRef.current;
+    analyserRef.current = null;
+    if (analyserNode) {
+      try {
+        analyserNode.disconnect();
+      } catch {
+        // Ignore disconnect errors on torn-down nodes.
+      }
+    }
+
+    const audioCtx = audioCtxRef.current;
+    audioCtxRef.current = null;
+    if (audioCtx && audioCtx.state !== "closed") {
+      audioCtx.close().catch(() => {});
+    }
+
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
     }
-  }, []);
+  }, [stopVisualLoops]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (
         mediaRecorderRef.current &&
         mediaRecorderRef.current.state !== "inactive"
       ) {
+        mediaRecorderRef.current.onstop = null;
+        mediaRecorderRef.current.onerror = null;
         mediaRecorderRef.current.stop();
       }
       cleanupStream();
     };
   }, [cleanupStream]);
 
-  const stopRecording = useCallback((hitCap = false) => {
-    if (hitCap) setAutoStopped(true);
-    if (
-      mediaRecorderRef.current &&
-      mediaRecorderRef.current.state !== "inactive"
-    ) {
-      mediaRecorderRef.current.stop();
+  // Live microphone-reactive flat bar waveform (or 4 Hz RMS meter for reduced motion).
+  useEffect(() => {
+    if (!recording || !hasAnalyser) {
+      stopVisualLoops();
+      return;
     }
-    setRecording(false);
-    cleanupStream();
-  }, [cleanupStream]);
+
+    const analyser = analyserRef.current;
+    if (!analyser) return;
+
+    if (reducedMotion) {
+      const timeData = new Uint8Array(analyser.fftSize);
+      const updateMeter = () => {
+        const activeAnalyser = analyserRef.current;
+        const fillEl = meterFillRef.current;
+        const meterEl = meterRef.current;
+        if (!activeAnalyser || !fillEl) return;
+
+        activeAnalyser.getByteTimeDomainData(timeData);
+        let sumSquares = 0;
+        for (let i = 0; i < timeData.length; i += 1) {
+          const sample = (timeData[i] - 128) / 128;
+          sumSquares += sample * sample;
+        }
+        const rms = Math.sqrt(sumSquares / timeData.length);
+        const pct = Math.min(100, Math.round(rms * 300));
+        fillEl.style.width = `${pct}%`;
+        if (meterEl) {
+          meterEl.setAttribute("aria-valuenow", String(pct));
+        }
+      };
+
+      updateMeter();
+      reducedTimerRef.current = window.setInterval(
+        updateMeter,
+        REDUCED_MOTION_INTERVAL_MS
+      );
+      return () => {
+        if (reducedTimerRef.current !== null) {
+          window.clearInterval(reducedTimerRef.current);
+          reducedTimerRef.current = null;
+        }
+      };
+    }
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const freqData = new Uint8Array(analyser.frequencyBinCount);
+    let lastWidth = 0;
+    let lastHeight = 0;
+    let lastDpr = 0;
+
+    const draw = () => {
+      const activeAnalyser = analyserRef.current;
+      const targetCanvas = canvasRef.current;
+      if (!activeAnalyser || !targetCanvas) return;
+
+      const cssWidth = Math.floor(targetCanvas.clientWidth);
+      const cssHeight = Math.floor(targetCanvas.clientHeight);
+      const dpr = Math.max(1, window.devicePixelRatio || 1);
+
+      if (
+        cssWidth > 0 &&
+        cssHeight > 0 &&
+        (cssWidth !== lastWidth || cssHeight !== lastHeight || dpr !== lastDpr)
+      ) {
+        lastWidth = cssWidth;
+        lastHeight = cssHeight;
+        lastDpr = dpr;
+        targetCanvas.width = Math.round(cssWidth * dpr);
+        targetCanvas.height = Math.round(cssHeight * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      if (lastWidth > 0 && lastHeight > 0) {
+        const styles = getComputedStyle(targetCanvas);
+        const rootStyles = getComputedStyle(document.documentElement);
+        const barColor =
+          rootStyles.getPropertyValue("--color-rani-text").trim() ||
+          rootStyles.getPropertyValue("--color-rani").trim() ||
+          rootStyles.getPropertyValue("--color-record").trim() ||
+          rootStyles.getPropertyValue("--color-primary").trim() ||
+          styles.color;
+        const ruleColor =
+          rootStyles.getPropertyValue("--color-border").trim() ||
+          styles.borderTopColor ||
+          styles.color;
+
+        activeAnalyser.getByteFrequencyData(freqData);
+        ctx.clearRect(0, 0, lastWidth, lastHeight);
+
+        const padX = 8;
+        const padY = 4;
+        const innerW = Math.max(1, lastWidth - padX * 2);
+        const innerH = Math.max(4, lastHeight - padY * 2);
+        const midY = Math.round(lastHeight / 2);
+
+        // Flat baseline rule
+        ctx.fillStyle = ruleColor;
+        ctx.fillRect(padX, midY - 1, innerW, 2);
+
+        // Flat rectangular bars driven directly by real speech frequency bins (1..28)
+        const gap = innerW < 180 ? 2 : 3;
+        const barWidth = Math.max(
+          2,
+          Math.floor((innerW - gap * (BAR_COUNT - 1)) / BAR_COUNT)
+        );
+        const totalBarsWidth = barWidth * BAR_COUNT + gap * (BAR_COUNT - 1);
+        const startX = Math.floor((lastWidth - totalBarsWidth) / 2);
+
+        ctx.fillStyle = barColor;
+        for (let i = 0; i < BAR_COUNT; i += 1) {
+          const binIndex = Math.min(freqData.length - 1, i + 1);
+          const amplitude = freqData[binIndex] / 255;
+          const barHeight = Math.max(4, Math.round(amplitude * innerH));
+          const x = startX + i * (barWidth + gap);
+          const y = Math.round(midY - barHeight / 2);
+          ctx.fillRect(x, y, barWidth, barHeight);
+        }
+      }
+
+      rafRef.current = window.requestAnimationFrame(draw);
+    };
+
+    rafRef.current = window.requestAnimationFrame(draw);
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [hasAnalyser, recording, reducedMotion, stopVisualLoops]);
+
+  const stopRecording = useCallback(
+    (hitCap = false) => {
+      if (hitCap) setAutoStopped(true);
+      if (
+        mediaRecorderRef.current &&
+        mediaRecorderRef.current.state !== "inactive"
+      ) {
+        mediaRecorderRef.current.stop();
+      }
+      setRecording(false);
+      setHasAnalyser(false);
+      cleanupStream();
+    },
+    [cleanupStream]
+  );
 
   const startRecording = async () => {
     setError(null);
@@ -113,7 +346,56 @@ export function VoiceRecorder({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
+
+      // Best-effort Web Audio analyser; failure never blocks MediaRecorder.
+      let analyserReady = false;
+      const AudioCtx = getAudioContextConstructor();
+      if (AudioCtx) {
+        try {
+          const audioCtx = new AudioCtx();
+          if (audioCtx.state === "suspended") {
+            audioCtx.resume().catch(() => {});
+          }
+          const sourceNode = audioCtx.createMediaStreamSource(stream);
+          const analyserNode = audioCtx.createAnalyser();
+          analyserNode.fftSize = FFT_SIZE;
+          analyserNode.smoothingTimeConstant = SMOOTHING;
+          sourceNode.connect(analyserNode);
+
+          audioCtxRef.current = audioCtx;
+          sourceNodeRef.current = sourceNode;
+          analyserRef.current = analyserNode;
+          analyserReady = true;
+        } catch {
+          if (sourceNodeRef.current) {
+            try {
+              sourceNodeRef.current.disconnect();
+            } catch {
+              // Ignore
+            }
+            sourceNodeRef.current = null;
+          }
+          if (analyserRef.current) {
+            try {
+              analyserRef.current.disconnect();
+            } catch {
+              // Ignore
+            }
+            analyserRef.current = null;
+          }
+          if (audioCtxRef.current && audioCtxRef.current.state !== "closed") {
+            const failedCtx = audioCtxRef.current;
+            audioCtxRef.current = null;
+            failedCtx.close().catch(() => {});
+          }
+        }
+      }
+
       const mimeType = pickSupportedMimeType();
       const recorder = mimeType
         ? new MediaRecorder(stream, { mimeType })
@@ -127,6 +409,7 @@ export function VoiceRecorder({
       };
 
       recorder.onstop = () => {
+        if (!mountedRef.current) return;
         const finalMime = recorder.mimeType || mimeType || "audio/webm";
         const blob = new Blob(chunksRef.current, { type: finalMime });
         chunksRef.current = [];
@@ -139,27 +422,31 @@ export function VoiceRecorder({
       };
 
       recorder.onerror = () => {
+        if (!mountedRef.current) return;
         setError("Recording stopped unexpectedly. Try again or upload an audio file.");
         stopRecording();
       };
 
       mediaRecorderRef.current = recorder;
       recorder.start();
+      setHasAnalyser(analyserReady);
       setRecording(true);
       setElapsed(0);
 
+      let seconds = 0;
       timerRef.current = window.setInterval(() => {
-        setElapsed((prev) => {
-          const next = prev + 1;
-          if (next >= maxSeconds) {
-            stopRecording(true);
-            return maxSeconds;
-          }
-          return next;
-        });
+        seconds += 1;
+        if (seconds >= maxSeconds) {
+          setElapsed(maxSeconds);
+          stopRecording(true);
+        } else {
+          setElapsed(seconds);
+        }
       }, 1000);
     } catch (err) {
       cleanupStream();
+      setHasAnalyser(false);
+      setRecording(false);
       const name = err instanceof DOMException ? err.name : "";
       if (name === "NotAllowedError" || name === "PermissionDeniedError") {
         setError(
@@ -191,47 +478,162 @@ export function VoiceRecorder({
   };
 
   const isDisabled = disabled || busy;
+  const isHero = variant === "hero";
 
   return (
-    <div className="stack-2">
-      <div className="voice-recorder-actions">
+    <div className="stack-3" style={{ minWidth: 0 }}>
+      <div
+        className="voice-recorder-actions"
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: isHero ? "var(--space-4)" : "var(--space-3)",
+          minWidth: 0,
+        }}
+      >
         {recording ? (
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: "var(--space-3)",
+              flex: "1 1 16rem",
+              minWidth: 0,
+            }}
+          >
+            <span className="sr-only" role="status" aria-live="polite">
+              Recording in progress. Maximum {maxSeconds} seconds.
+            </span>
+
+            {hasAnalyser ? (
+              reducedMotion ? (
+                <div
+                  ref={meterRef}
+                  className="pb-waveform-canvas"
+                  role="meter"
+                  aria-label="Live microphone amplitude"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={0}
+                  style={{
+                    flex: "1 1 10rem",
+                    minWidth: "8rem",
+                    height: "var(--space-6)",
+                    overflow: "hidden",
+                    display: "flex",
+                    alignItems: "center",
+                  }}
+                >
+                  <div
+                    ref={meterFillRef}
+                    style={{
+                      width: "0%",
+                      height: "100%",
+                      backgroundColor:
+                        "var(--color-rani-text, var(--color-rani, var(--color-primary)))",
+                    }}
+                  />
+                </div>
+              ) : (
+                <canvas
+                  ref={canvasRef}
+                  className="pb-waveform-canvas"
+                  role="img"
+                  aria-label="Live microphone waveform"
+                  style={{
+                    display: "block",
+                    flex: "1 1 10rem",
+                    minWidth: "8rem",
+                    width: "100%",
+                    height: "var(--space-12)",
+                  }}
+                />
+              )
+            ) : null}
+
+            <button
+              type="button"
+              className="pb-btn pb-btn-vermilion pb-btn-shadow"
+              onClick={() => stopRecording(false)}
+              aria-label={`Stop recording. Elapsed ${elapsed} seconds`}
+              style={{ flexShrink: 0 }}
+            >
+              <Square size={16} strokeWidth={2.25} fill="currentColor" aria-hidden="true" />
+              <span>Stop</span>
+              <span className="mono-data">
+                {formatElapsed(elapsed)} / {formatElapsed(maxSeconds)}
+              </span>
+            </button>
+          </div>
+        ) : isHero ? (
           <button
             type="button"
-            className="m3-btn m3-btn-error m3-btn-record"
-            onClick={() => stopRecording(false)}
-            aria-label={`Stop recording. Elapsed ${elapsed} seconds`}
+            className="pb-record-hero"
+            onClick={startRecording}
+            disabled={isDisabled}
+            aria-busy={busy}
+            style={{
+              display: "inline-flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "var(--space-2)",
+              textAlign: "center",
+              flexShrink: 0,
+            }}
           >
-            <span className="recording-dot-wrap" aria-hidden="true">
-              <span className="recording-dot" />
-            </span>
-            <span className="eq-bars eq-bars-active" aria-hidden="true">
-              <span className="eq-bar" />
-              <span className="eq-bar" />
-              <span className="eq-bar" />
-            </span>
-            <span>Stop</span>
-            <span className="mono-data">
-              {formatElapsed(elapsed)} / {formatElapsed(maxSeconds)}
-            </span>
-            <Square size={16} strokeWidth={1.75} aria-hidden="true" />
+            {busy ? (
+              <>
+                <Loader2 size={24} strokeWidth={2.25} className="spinner" aria-hidden="true" />
+                <span
+                  style={{
+                    fontSize: "0.8125rem",
+                    lineHeight: 1.2,
+                    maxWidth: "100%",
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {busyLabel}
+                </span>
+              </>
+            ) : (
+              <>
+                <Mic size={28} strokeWidth={2.25} aria-hidden="true" />
+                <span
+                  style={{
+                    maxWidth: "100%",
+                    overflowWrap: "break-word",
+                  }}
+                >
+                  {idleLabel}
+                </span>
+              </>
+            )}
           </button>
         ) : (
           <button
             type="button"
-            className="m3-btn m3-btn-primary m3-btn-record"
+            className="pb-record-compact"
             onClick={startRecording}
             disabled={isDisabled}
             aria-busy={busy}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "var(--space-2)",
+            }}
           >
             {busy ? (
               <>
-                <Loader2 size={20} strokeWidth={1.75} className="spinner" aria-hidden="true" />
+                <Loader2 size={20} strokeWidth={2} className="spinner" aria-hidden="true" />
                 <span>{busyLabel}</span>
               </>
             ) : (
               <>
-                <Mic size={20} strokeWidth={1.75} aria-hidden="true" />
+                <Mic size={20} strokeWidth={2} aria-hidden="true" />
                 <span>{idleLabel}</span>
               </>
             )}
@@ -249,11 +651,11 @@ export function VoiceRecorder({
 
         <button
           type="button"
-          className="m3-btn m3-btn-outlined"
+          className="pb-btn pb-btn-white pb-btn-shadow"
           disabled={isDisabled || recording}
           onClick={() => fileInputRef.current?.click()}
         >
-          <Upload size={20} strokeWidth={1.75} aria-hidden="true" />
+          <Upload size={18} strokeWidth={2} aria-hidden="true" />
           <span>{uploadLabel}</span>
         </button>
       </div>

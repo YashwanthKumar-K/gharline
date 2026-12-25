@@ -117,7 +117,7 @@ export function AudioBar({
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   return (
-    <div className="audio-bar banner-enter">
+    <div className="audio-bar">
       <audio
         ref={audioRef}
         src={src}
@@ -138,17 +138,17 @@ export function AudioBar({
         }}
       />
 
-      <div style={{ display: "flex", alignItems: "center", gap: "var(--space-3)" }}>
+      <div className="audio-bar-controls">
         <button
           type="button"
-          className="m3-icon-btn m3-icon-btn-primary"
+          className="pb-btn pb-btn-marigold audio-play-btn"
           aria-label={playing ? "Pause call card audio" : "Play call card audio"}
           onClick={togglePlay}
         >
           {playing ? (
-            <Pause size={20} strokeWidth={1.75} aria-hidden="true" />
+            <Pause size={20} strokeWidth={2.25} aria-hidden="true" />
           ) : (
-            <Play size={20} strokeWidth={1.75} aria-hidden="true" />
+            <Play size={20} strokeWidth={2.25} aria-hidden="true" />
           )}
         </button>
 
@@ -188,10 +188,10 @@ export function AudioBar({
             </div>
           </div>
           <div className="audio-time-row">
-            <span className="mono-data type-body-small muted">
+            <span className="mono-data type-body-small audio-time-text">
               {formatTime(currentTime)}
             </span>
-            <span className="mono-data type-body-small muted">
+            <span className="mono-data type-body-small audio-time-text">
               {formatTime(duration)}
             </span>
           </div>
@@ -199,40 +199,32 @@ export function AudioBar({
 
         <button
           type="button"
-          className="m3-btn m3-btn-outlined audio-speed-btn"
+          className="pb-btn pb-btn-white audio-speed-btn"
           aria-label={`Playback speed ${rate === 1 ? "normal" : "0.9 times"}. Click to switch.`}
           onClick={() => setRate((prev) => (prev === 1 ? 0.9 : 1))}
         >
-          <span className="mono-data type-label-small">
+          <span className="mono-data type-label-medium">
             {rate === 1 ? "1×" : "0.9×"}
           </span>
         </button>
       </div>
 
-      <div className="row-wrap muted">
-        {playing ? (
-          <span className="eq-bars eq-bars-active accent-ink" aria-hidden="true">
-            <span className="eq-bar" />
-            <span className="eq-bar" />
-            <span className="eq-bar" />
-          </span>
-        ) : (
-          <Volume2 size={16} strokeWidth={1.75} aria-hidden="true" />
-        )}
-        <span className="type-body-small">
+      <div className="row-wrap audio-meta-row">
+        <Volume2 size={16} strokeWidth={2} aria-hidden="true" />
+        <span className="type-body-small audio-meta-speaker">
           {speakerLabel || (languageName ? `${languageName} voice` : "Spoken voice")}
         </span>
         {modelLabel ? (
-          <span className="mono-data type-label-small status-badge">
+          <span className="mono-data type-label-small audio-meta-badge">
             {modelLabel}
           </span>
         ) : null}
         {cacheHit === true ? (
-          <span className="type-label-small status-badge status-badge-resolved">
+          <span className="type-label-small audio-meta-badge audio-meta-cached">
             Cached ₹0.00
           </span>
         ) : cacheHit === false && estimatedInr !== null && estimatedInr !== undefined ? (
-          <span className="mono-data type-body-small">
+          <span className="mono-data type-body-small audio-meta-cost">
             ₹{estimatedInr.toFixed(2)}
             {latencyMs ? ` in ${latencyMs}ms` : ""}
           </span>
@@ -240,7 +232,7 @@ export function AudioBar({
       </div>
 
       {error ? (
-        <p role="alert" className="type-body-small m0" style={{ color: "var(--color-error)" }}>
+        <p role="alert" className="type-body-small m0 audio-error">
           {error}
         </p>
       ) : null}

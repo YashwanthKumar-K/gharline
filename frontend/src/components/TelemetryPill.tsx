@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Activity, RefreshCw, X } from "lucide-react";
+import { RefreshCw, X } from "lucide-react";
 import type { TelemetrySummary } from "../types";
 
 interface TelemetryPillProps {
   summary: TelemetrySummary | null;
   loading: boolean;
   onRefresh: () => void;
+  placement?: "top-right" | "sidebar-up";
 }
 
 const PILLAR_LABELS: Record<string, string> = {
@@ -27,7 +28,12 @@ function formatInr(value: number | null | undefined): string {
   return `₹${value.toFixed(2)}`;
 }
 
-export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProps) {
+export function TelemetryPill({
+  summary,
+  loading,
+  onRefresh,
+  placement = "top-right",
+}: TelemetryPillProps) {
   const [open, setOpen] = useState(false);
   const popoverId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -65,7 +71,7 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
   const remainingInr = summary?.remaining_inr ?? Math.max(budgetInr - totalInr, 0);
 
   return (
-    <div ref={containerRef} style={{ position: "relative" }}>
+    <div ref={containerRef} className="telemetry-root">
       <button
         ref={triggerRef}
         type="button"
@@ -77,16 +83,10 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
           setOpen(next);
           if (next) onRefresh();
         }}
-        className="m3-btn telemetry-trigger"
+        className={`pb-spend-corner telemetry-trigger${placement === "sidebar-up" ? " telemetry-trigger-sidebar" : ""}`}
       >
-        <Activity
-          size={16}
-          strokeWidth={1.75}
-          aria-hidden="true"
-          className="accent-ink"
-        />
-        <span className="type-label-small">Spend</span>
-        <span className="mono-data type-label-small">
+        <span className="telemetry-trigger-label">Spend</span>
+        <span className="mono-data telemetry-trigger-value">
           {formatInr(totalInr)}
         </span>
       </button>
@@ -96,11 +96,11 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
           id={popoverId}
           role="dialog"
           aria-label="API usage and cost summary"
-          className="popover-surface telemetry-popover"
+          className={`popover-surface telemetry-popover${placement === "sidebar-up" ? " telemetry-popover-sidebar" : ""}`}
         >
-          <div className="row-between" style={{ marginBottom: "var(--space-3)" }}>
+          <div className="row-between telemetry-popover-header">
             <h2 className="type-title-small m0">Sarvam API usage</h2>
-            <div style={{ display: "flex", alignItems: "center", gap: "var(--space-1)" }}>
+            <div className="telemetry-popover-actions">
               <button
                 type="button"
                 className="m3-icon-btn"
@@ -110,7 +110,7 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
               >
                 <RefreshCw
                   size={16}
-                  strokeWidth={1.75}
+                  strokeWidth={2}
                   aria-hidden="true"
                   className={loading ? "spinner" : undefined}
                 />
@@ -124,7 +124,7 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
                   triggerRef.current?.focus();
                 }}
               >
-                <X size={20} strokeWidth={1.75} aria-hidden="true" />
+                <X size={20} strokeWidth={2} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -132,7 +132,7 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
           <div className="telemetry-summary-grid">
             <div>
               <p className="type-body-small m0 muted">Estimated spend</p>
-              <p className="mono-data type-title-medium m0" style={{ marginTop: "var(--space-1)" }}>
+              <p className="mono-data type-title-medium m0 telemetry-stat">
                 {formatInr(totalInr)}
               </p>
             </div>
@@ -140,31 +140,21 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
               <p className="type-body-small m0 muted">
                 Remaining of <span className="mono-data">₹{budgetInr.toFixed(0)}</span>
               </p>
-              <p className="mono-data type-title-medium m0" style={{ marginTop: "var(--space-1)" }}>
+              <p className="mono-data type-title-medium m0 telemetry-stat">
                 {formatInr(remainingInr)}
               </p>
             </div>
           </div>
 
-          <div style={{ marginBottom: "var(--space-4)" }}>
-            <h3 className="type-label-medium m0 muted" style={{ marginBottom: "var(--space-2)" }}>
+          <div className="telemetry-section">
+            <h3 className="type-label-medium m0 muted telemetry-section-title">
               By pillar
             </h3>
             {summary && summary.by_pillar.length > 0 ? (
               <ul className="hairline-list">
                 {summary.by_pillar.map((row) => (
-                  <li
-                    key={row.product_pillar}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: "var(--space-3)",
-                      padding: "var(--space-2) var(--space-0)",
-                      borderBottom: "1px solid var(--color-outline-variant)",
-                    }}
-                  >
-                    <div style={{ minWidth: 0 }}>
+                  <li key={row.product_pillar} className="telemetry-row">
+                    <div className="telemetry-row-main">
                       <p className="type-body-medium m0">
                         {PILLAR_LABELS[row.product_pillar] ?? row.product_pillar}
                       </p>
@@ -186,7 +176,7 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
           </div>
 
           <div>
-            <h3 className="type-label-medium m0 muted" style={{ marginBottom: "var(--space-2)" }}>
+            <h3 className="type-label-medium m0 muted telemetry-section-title">
               Recent events
             </h3>
             {summary && summary.recent_events.length > 0 ? (
@@ -194,31 +184,18 @@ export function TelemetryPill({ summary, loading, onRefresh }: TelemetryPillProp
                 {summary.recent_events.slice(0, 6).map((evt) => {
                   const isCached = Boolean(evt.cache_hit);
                   return (
-                    <li
-                      key={evt.id}
-                      style={{
-                        padding: "var(--space-2) var(--space-0)",
-                        borderBottom: "1px solid var(--color-outline-variant)",
-                        display: "flex",
-                        alignItems: "flex-start",
-                        justifyContent: "space-between",
-                        gap: "var(--space-2)",
-                      }}
-                    >
-                      <div style={{ minWidth: 0 }}>
-                        <p className="type-body-small m0" style={{ fontWeight: 500 }}>
+                    <li key={evt.id} className="telemetry-row telemetry-row-top">
+                      <div className="telemetry-row-main">
+                        <p className="type-body-small m0 telemetry-event-op">
                           {evt.operation}
                           {isCached ? " (cached)" : ""}
                         </p>
-                        <p
-                          className="mono-data type-body-small m0 muted"
-                          style={{ overflowWrap: "anywhere" }}
-                        >
+                        <p className="mono-data type-body-small m0 muted telemetry-event-meta">
                           {evt.model_id}
                           {evt.latency_ms !== null ? ` ${evt.latency_ms}ms` : ""}
                         </p>
                       </div>
-                      <span className="mono-data type-body-small" style={{ flexShrink: 0 }}>
+                      <span className="mono-data type-body-small telemetry-event-cost">
                         {isCached ? "₹0.00" : formatInr(evt.estimated_inr)}
                       </span>
                     </li>
