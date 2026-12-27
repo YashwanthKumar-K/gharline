@@ -32,6 +32,8 @@ import {
 } from "../api";
 import { AudioBar } from "../components/AudioBar";
 import { Banner } from "../components/Banner";
+import { EmptyState } from "../components/UiExtras";
+import { notifyFirstGenerationSuccess } from "../utils/uiHelpers";
 import {
   getMemberSwatchIndex,
   MonogramAvatar,
@@ -390,6 +392,7 @@ export function DocsView({
             detail.job_status === "completed" ||
             detail.job_status === "partially_completed"
           ) {
+            notifyFirstGenerationSuccess();
             onDataChanged();
           }
         }
@@ -657,6 +660,12 @@ export function DocsView({
           ? "Reused cached document explanation."
           : "Document submitted."
       );
+      if (
+        created.job_status === "completed" ||
+        created.job_status === "partially_completed"
+      ) {
+        notifyFirstGenerationSuccess();
+      }
       onDataChanged();
     } catch (err) {
       if (!mountedRef.current) return;
@@ -699,6 +708,12 @@ export function DocsView({
             : "Synthetic sample ready.",
       });
       setLiveAnnouncement(`Loaded sample ${sampleKey} document.`);
+      if (
+        created.job_status === "completed" ||
+        created.job_status === "partially_completed"
+      ) {
+        notifyFirstGenerationSuccess();
+      }
       onDataChanged();
     } catch (err) {
       if (!mountedRef.current) return;
@@ -1137,10 +1152,12 @@ export function DocsView({
               <div className="skeleton-line" />
             </div>
           ) : documents.length === 0 ? (
-            <p className="type-body-medium m0 muted prose-measure">
-              No documents explained yet
-              {activeProfile ? ` for ${activeProfile.display_name}` : ""}. Upload a bill or load one of the synthetic samples above to see the side-by-side explainer.
-            </p>
+            <EmptyState
+              title="No documents explained yet"
+              description={`Upload a bill or try a synthetic sample${activeProfile ? ` for ${activeProfile.display_name}` : ""} to see the side-by-side explainer.`}
+              actionLabel={loadingSample ? "Loading sample…" : "Try sample bill"}
+              onAction={() => handleLoadSample("electricity")}
+            />
           ) : (
             <ul className="docs-history-list">
               {documents.map((doc) => {

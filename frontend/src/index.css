@@ -3933,3 +3933,198 @@ input[lang]:not([lang^="en"]) {
   border-radius: var(--radius-sm);
   border: var(--border-width) solid var(--color-border);
 }
+
+/* ============================================================
+   Selected additions: Empty State, Share/Copy, PWA Install,
+   Monthly Summary & 12-Week Kolam Heatmap
+   ============================================================ */
+.empty-state-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  border-radius: var(--radius-sm);
+  border: var(--border-width) solid var(--color-border-strong);
+  background-color: var(--color-surface-subtle);
+  color: var(--color-text);
+  min-width: 0;
+}
+
+.empty-state-icon {
+  color: var(--color-link-text);
+  flex-shrink: 0;
+}
+
+.empty-state-kolam {
+  display: block;
+}
+
+.empty-state-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.share-copy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.share-copy-row-compact .share-copy-btn {
+  padding-inline: var(--space-2);
+}
+
+.share-copy-error {
+  color: var(--color-urgent-text);
+  font-weight: 600;
+}
+
+.pwa-install-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-6);
+  margin-bottom: var(--space-6);
+  border-radius: var(--radius-sm);
+  border: var(--border-width) solid var(--color-border-strong);
+  background-color: var(--color-surface-elevated);
+  color: var(--color-text);
+  min-width: 0;
+}
+
+.pwa-install-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.pwa-install-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.weekly-heatmap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border-radius: var(--radius-sm);
+  border: var(--border-width) solid var(--color-border);
+  background-color: var(--color-surface-elevated);
+  min-width: 0;
+}
+
+@media (min-width: 640px) {
+  .weekly-heatmap {
+    padding: var(--space-6);
+  }
+}
+
+.heatmap-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.heatmap-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(4.25rem, 1fr));
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.heatmap-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface-subtle);
+}
+
+.heatmap-cell-active {
+  border-color: var(--color-saved-text);
+}
+
+.heatmap-dot {
+  width: var(--space-4);
+  height: var(--space-4);
+  border-radius: var(--radius-full);
+  border: var(--border-width) solid var(--color-border-strong);
+  background-color: transparent;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.heatmap-dot-active {
+  background-color: var(--color-saved-text);
+  border-color: var(--color-saved-text);
+}
+
+.heatmap-dot-multi {
+  background-color: var(--color-link-text);
+  border-color: var(--color-link-text);
+}
+
+.heatmap-label {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--color-on-surface-muted);
+  text-align: center;
+}
+
+.monthly-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border-radius: var(--radius-sm);
+  border: var(--border-width) solid var(--color-border);
+  background-color: var(--color-surface-elevated);
+  min-width: 0;
+}
+
+@media (min-width: 640px) {
+  .monthly-summary-card {
+    padding: var(--space-6);
+  }
+}
+
+.monthly-summary-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+.monthly-stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.monthly-stat-value {
+  font-size: 1.5rem;
+  line-height: 2rem;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.monthly-stat-next {
+  justify-content: flex-end;
+}

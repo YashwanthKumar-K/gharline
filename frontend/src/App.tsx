@@ -11,6 +11,7 @@ import {
 import { Banner } from "./components/Banner";
 import { KolamMotif } from "./components/KolamMotif";
 import { TelemetryPill } from "./components/TelemetryPill";
+import { PwaInstallCard } from "./components/UiExtras";
 import type {
   FamilyProfile,
   LanguageInfo,
@@ -25,6 +26,32 @@ import { RemindersView } from "./views/RemindersView";
 
 type PrimaryView = "desk" | "family" | "calls" | "bills" | "reminders";
 type ThemePref = "auto" | "light" | "dark";
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+}
+
+const FIRST_GEN_STORAGE_KEY = "gharline-first-gen-done";
+const PWA_DISMISSED_STORAGE_KEY = "gharline-pwa-dismissed";
+
+function readStorageFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function readIsStandalone(): boolean {
+  if (typeof window === "undefined") return false;
+  const displayStandalone =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(display-mode: standalone)").matches;
+  const iosStandalone =
+    (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  return displayStandalone || iosStandalone;
+}
 
 function resolveTheme(pref: ThemePref): "light" | "dark" {
   if (pref === "light" || pref === "dark") return pref;
@@ -84,6 +111,17 @@ export function App() {
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== "undefined" ? navigator.onLine : true
   );
+  const [deferredInstallPrompt, setDeferredInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
+  const [firstGenDone, setFirstGenDone] = useState<boolean>(() =>
+    readStorageFlag(FIRST_GEN_STORAGE_KEY)
+  );
+  const [pwaDismissed, setPwaDismissed] = useState<boolean>(() =>
+    readStorageFlag(PWA_DISMISSED_STORAGE_KEY)
+  );
+  const [isStandalone, setIsStandalone] = useState<boolean>(() =>
+    readIsStandalone()
+  );
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -94,6 +132,64 @@ export function App() {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
     };
+  }, []);
+
+  useEffect(() => {
+    const onBeforeInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setDeferredInstallPrompt(event as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+      setIsStandalone(true);
+      setPwaDismissed(true);
+      try {
+        localStorage.setItem(PWA_DISMISSED_STORAGE_KEY, "1");
+      } catch {
+        // Ignore storage restrictions
+      }
+    };
+    const onFirstGen = () => {
+      setFirstGenDone(true);
+    };
+
+    window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+    window.addEventListener("appinstalled", onAppInstalled);
+    window.addEventListener("gharline:first-gen", onFirstGen);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+      window.removeEventListener("appinstalled", onAppInstalled);
+      window.removeEventListener("gharline:first-gen", onFirstGen);
+    };
+  }, []);
+
+  const handlePwaInstall = useCallback(async () => {
+    if (!deferredInstallPrompt) return;
+    try {
+      await deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice.outcome === "accepted") {
+        setPwaDismissed(true);
+        try {
+          localStorage.setItem(PWA_DISMISSED_STORAGE_KEY, "1");
+        } catch {
+          // Ignore storage restrictions
+        }
+      }
+    } catch {
+      // Ignore dismissed/aborted prompt errors
+    } finally {
+      setDeferredInstallPrompt(null);
+    }
+  }, [deferredInstallPrompt]);
+
+  const handleDismissPwa = useCallback(() => {
+    setPwaDismissed(true);
+    try {
+      localStorage.setItem(PWA_DISMISSED_STORAGE_KEY, "1");
+    } catch {
+      // Ignore storage restrictions
+    }
   }, []);
 
   const refreshTelemetry = useCallback(async () => {
@@ -381,6 +477,13 @@ export function App() {
       </header>
 
       <main id="main-content" className="app-content">
+        <PwaInstallCard
+          visible={firstGenDone && !pwaDismissed && !isStandalone}
+          canPrompt={Boolean(deferredInstallPrompt)}
+          onInstall={handlePwaInstall}
+          onDismiss={handleDismissPwa}
+        />
+
         {!isOnline ? (
           <div className="app-banner-gap">
             <Banner tone="warning" title="You are offline">

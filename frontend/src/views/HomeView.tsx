@@ -41,7 +41,17 @@ import {
   SegmentedControl,
 } from "../components/Controls";
 import { KolamMotif } from "../components/KolamMotif";
+import {
+  EmptyState,
+  MonthlySummaryCard,
+  WeeklyKolamHeatmap,
+} from "../components/UiExtras";
 import { VoiceRecorder } from "../components/VoiceRecorder";
+import {
+  computeCallStreak,
+  computeWeeklyHeatmap,
+  notifyFirstGenerationSuccess,
+} from "../utils/uiHelpers";
 import type {
   CallCard,
   Debrief,
@@ -389,6 +399,85 @@ export function HomeView({
     [openItems]
   );
 
+  const callDates = useMemo<Array<string | null | undefined>>(() => {
+    const dates: Array<string | null | undefined> = debriefs.map(
+      (entry) => entry.created_at
+    );
+    if (profile.last_call_at) {
+      const lastMs = new Date(profile.last_call_at).getTime();
+      const matchesDebrief =
+        !Number.isNaN(lastMs) &&
+        debriefs.some((entry) => {
+          const ms = new Date(entry.created_at).getTime();
+          return !Number.isNaN(ms) && Math.abs(ms - lastMs) <= 5000;
+        });
+      if (!matchesDebrief) {
+        dates.unshift(profile.last_call_at);
+      }
+    }
+    return dates;
+  }, [profile.last_call_at, debriefs]);
+
+  const callStreak = useMemo(() => computeCallStreak(callDates), [callDates]);
+  const heatmapWeeks = useMemo(
+    () => computeWeeklyHeatmap(callDates, 12),
+    [callDates]
+  );
+
+  const monthlySummary = useMemo(() => {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth();
+    const monthLabel = now.toLocaleString(undefined, {
+      month: "long",
+      year: "numeric",
+    });
+
+    const isSameMonth = (iso: string | null | undefined): boolean => {
+      if (!iso) return false;
+      const d = new Date(iso);
+      return (
+        !Number.isNaN(d.getTime()) &&
+        d.getFullYear() === year &&
+        d.getMonth() === month
+      );
+    };
+
+    const monthDebriefs = debriefs.filter((entry) => isSameMonth(entry.created_at));
+    let callsCount = monthDebriefs.length;
+
+    if (profile.last_call_at && isSameMonth(profile.last_call_at)) {
+      const lastMs = new Date(profile.last_call_at).getTime();
+      const matchesDebrief = monthDebriefs.some((entry) => {
+        const ms = new Date(entry.created_at).getTime();
+        return !Number.isNaN(ms) && Math.abs(ms - lastMs) <= 5000;
+      });
+      if (!matchesDebrief) {
+        callsCount += 1;
+      }
+    }
+
+    const resolvedCount = openItems.filter(
+      (item) => item.status === "resolved" && isSameMonth(item.resolved_at)
+    ).length;
+
+    const firstWithHint = openItems.find(
+      (item) => item.status === "open" && item.due_hint?.trim()
+    );
+    const nextCallLabel =
+      firstWithHint?.due_hint?.trim() ||
+      (openCount > 0
+        ? `${openCount} open ${openCount === 1 ? "item" : "items"}`
+        : "No call scheduled");
+
+    return {
+      monthLabel,
+      callsCount,
+      resolvedCount,
+      nextCallLabel,
+    };
+  }, [debriefs, openCount, openItems, profile.last_call_at]);
+
   const scriptDirty = callCard !== null && scriptDraft !== callCard.script_local;
 
   const refreshItemsAndNotes = async () => {
@@ -531,6 +620,7 @@ export function HomeView({
     try {
       const created = await generateCallCard(profile.id);
       applyActiveCallCard(created);
+      notifyFirstGenerationSuccess();
       setCardNotice({
         tone: "success",
         text: `${langName} call card ready. Edit the script or press Read card aloud.`,
@@ -1119,13 +1209,32 @@ export function HomeView({
               {loadingData ? (
                 <ListSkeleton rows={3} />
               ) : filteredItems.length === 0 ? (
-                <p className="type-body-large prose-measure m0 muted">
-                  {itemFilter === "open"
-                    ? "No open items right now. Record a note or add one manually."
-                    : itemFilter === "resolved"
-                      ? "No resolved items yet. Save a post-call debrief to close items."
-                      : "No items saved yet."}
-                </p>
+                <EmptyState
+                  title={
+                    itemFilter === "open"
+                      ? "No open items right now"
+                      : itemFilter === "resolved"
+                        ? "No resolved items yet"
+                        : "No items saved yet"
+                  }
+                  description={
+                    itemFilter === "open"
+                      ? "Record a note or add an item manually to prepare for your next call."
+                      : itemFilter === "resolved"
+                        ? "Save a post-call debrief to close items."
+                        : "Notes you save will extract topics here."
+                  }
+                  actionLabel={
+                    itemFilter === "resolved" ? "View open items" : "Add item"
+                  }
+                  onAction={() => {
+                    if (itemFilter === "resolved") {
+                      setItemFilter("open");
+                    } else {
+                      setShowAddItem(true);
+                    }
+                  }}
+                />
               ) : (
                 <ul className="hairline-list">
                   {filteredItems.map((item) => {
@@ -1651,6 +1760,25 @@ export function HomeView({
           </div>
         </div>
       </section>
+
+      {/* Monthly Summary & 12-Week Kolam Heatmap */}
+      {!loadingData ? (
+        <div className="pb-debrief-grid">
+          <MonthlySummaryCard
+            profileName={profile.display_name}
+            languageCode={profile.language_code}
+            monthLabel={monthlySummary.monthLabel}
+            callsCount={monthlySummary.callsCount}
+            resolvedCount={monthlySummary.resolvedCount}
+            nextCallLabel={monthlySummary.nextCallLabel}
+            streakWeeks={callStreak.weeks}
+          />
+          <WeeklyKolamHeatmap
+            weeks={heatmapWeeks}
+            profileName={profile.display_name}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

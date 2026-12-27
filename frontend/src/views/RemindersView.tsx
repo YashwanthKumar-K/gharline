@@ -28,6 +28,7 @@ import {
   updateReminder,
 } from "../api";
 import { Banner } from "../components/Banner";
+import { EmptyState } from "../components/UiExtras";
 import {
   getMemberSwatchIndex,
   MonogramAvatar,
@@ -1078,12 +1079,18 @@ export function RemindersView({
                 <div className="skeleton-block rem-skeleton-row" />
               </div>
             ) : visibleReminders.length === 0 ? (
-              <div className="rem-empty-state">
-                <CalendarPlus size={24} strokeWidth={2.25} aria-hidden="true" />
-                <p className="type-body-medium m0 muted prose-measure">
-                  No call reminders saved yet. Schedule a Sunday call and export its .ics calendar file for an offline alarm.
-                </p>
-              </div>
+              <EmptyState
+                title="No call reminders yet"
+                description="Schedule a Sunday call and export its .ics calendar file for an offline alarm."
+                actionLabel="Add reminder"
+                onAction={() => {
+                  const el = document.getElementById(titleInputId);
+                  if (el) {
+                    el.scrollIntoView({ behavior: "smooth", block: "center" });
+                    el.focus();
+                  }
+                }}
+              />
             ) : (
               <ul className="rem-list">
                 {visibleReminders.map((reminder) => {

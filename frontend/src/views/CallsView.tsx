@@ -34,6 +34,7 @@ import {
 } from "../api";
 import { Banner } from "../components/Banner";
 import { getMemberSwatchIndex, MonogramAvatar } from "../components/Controls";
+import { EmptyState } from "../components/UiExtras";
 import type {
   CallRecording,
   CallRecordingDetail,
@@ -1441,9 +1442,10 @@ export function CallsView({
                 <div className="skeleton-line skeleton-line-sm" />
               </div>
             ) : recordings.length === 0 ? (
-              <p className="type-body-medium m0 muted prose-measure">
-                No consented call recordings yet for {activeProfile.display_name}. Complete the consent check above to record or upload one.
-              </p>
+              <EmptyState
+                title="No call recordings yet"
+                description={`Complete the consent check above to record or upload a call for ${activeProfile.display_name}.`}
+              />
             ) : (
               <ul className="hairline-list">
                 {recordings.map((rec) => {
