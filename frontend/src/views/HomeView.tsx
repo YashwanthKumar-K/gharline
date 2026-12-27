@@ -9,6 +9,7 @@ import {
   FileText,
   Loader2,
   Mic,
+  PhoneCall,
   Plus,
   RefreshCw,
   Volume2,
@@ -71,8 +72,11 @@ interface HomeViewProps {
   speakers: SpeakerOption[];
   speakersLoading: boolean;
   ttsModelLabel: string;
+  sharedNoteText?: string | null;
+  onConsumedSharedNote?: () => void;
   onSelectProfile: (profileId: string) => void;
   onOpenFamily: () => void;
+  onOpenReminders?: () => void;
   onDataChanged: () => void;
   onLastCallUpdated: (profileId: string, iso: string) => void;
 }
@@ -146,8 +150,11 @@ export function HomeView({
   speakers,
   speakersLoading,
   ttsModelLabel,
+  sharedNoteText,
+  onConsumedSharedNote,
   onSelectProfile,
   onOpenFamily: _onOpenFamily,
+  onOpenReminders,
   onDataChanged,
   onLastCallUpdated,
 }: HomeViewProps) {
@@ -868,7 +875,32 @@ export function HomeView({
     micLevelRef.current = level;
   }, []);
 
+  // Pre-fill note draft if shared from OS Web Share Target
+  useEffect(() => {
+    if (!sharedNoteText || loadingData) return;
+    setNoteText((prev) => (prev.trim() ? `${prev.trim()}\n${sharedNoteText}` : sharedNoteText));
+    setNoteNotice({
+      tone: "info",
+      text: "Shared note loaded. Press Save note to extract open items.",
+    });
+    onConsumedSharedNote?.();
+  }, [loadingData, onConsumedSharedNote, sharedNoteText]);
+
   const memoryCount = profile.memory_count ?? profile.memory_snippets.length;
+  const openCountForNudge = openItems.filter((item) => item.status === "open").length;
+  const daysSinceLastCall = useMemo(() => {
+    if (!profile.last_call_at) return null;
+    const ms = Date.now() - new Date(profile.last_call_at).getTime();
+    if (!Number.isFinite(ms)) return null;
+    return Math.floor(ms / 86_400_000);
+  }, [profile.last_call_at]);
+  const showOverdueNudge =
+    !loadingData &&
+    openCountForNudge > 0 &&
+    (daysSinceLastCall === null || daysSinceLastCall >= 5);
+  const telHref = profile.phone_number
+    ? `tel:${profile.phone_number.replace(/[^\d+]/g, "")}`
+    : "";
   const isFallbackSpeaker = Boolean(selectedSpeakerInfo?.isFallback);
   const activeProfileIndex = Math.max(
     0,
@@ -1009,6 +1041,42 @@ export function HomeView({
           </nav>
         ) : null}
       </section>
+
+      {showOverdueNudge ? (
+        <div
+          className="row-between"
+          role="note"
+          style={{
+            flexWrap: "wrap",
+            gap: "var(--space-2)",
+            padding: "var(--space-2) var(--space-4)",
+            backgroundColor: "var(--color-surface-elevated)",
+            border: "var(--border-width) solid var(--color-border)",
+            borderRadius: "var(--radius-sm)",
+          }}
+        >
+          <span
+            className="type-body-medium"
+            style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-2)" }}
+          >
+            <Clock size={18} strokeWidth={2} aria-hidden="true" />
+            <span>
+              {daysSinceLastCall === null
+                ? `No calls logged with ${profile.display_name} yet (${openCountForNudge} open ${openCountForNudge === 1 ? "item" : "items"} waiting).`
+                : `${daysSinceLastCall} days since your last call with ${profile.display_name} (${openCountForNudge} open ${openCountForNudge === 1 ? "item" : "items"} waiting).`}
+            </span>
+          </span>
+          {onOpenReminders ? (
+            <button
+              type="button"
+              className="pb-btn pb-btn-white"
+              onClick={onOpenReminders}
+            >
+              <span>Set reminder</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {loadError ? (
         <Banner tone="error" title="Could not load workspace">
@@ -1634,25 +1702,38 @@ export function HomeView({
                 </div>
 
                 <div className="row-between" style={{ flexWrap: "wrap", gap: "var(--space-4)" }}>
-                  <button
-                    type="button"
-                    className="pb-btn pb-btn-marigold pb-btn-shadow"
-                    onClick={handleReadAloud}
-                    disabled={readingAloud || savingScript || speakersLoading}
-                    aria-busy={readingAloud}
-                  >
-                    {readingAloud ? (
-                      <>
-                        <Loader2 size={20} strokeWidth={2} className="spinner" aria-hidden="true" />
-                        <span>Preparing audio…</span>
-                      </>
-                    ) : (
-                      <>
-                        <Volume2 size={20} strokeWidth={2} aria-hidden="true" />
-                        <span>Read card aloud</span>
-                      </>
-                    )}
-                  </button>
+                  <div className="row-wrap" style={{ gap: "var(--space-2)" }}>
+                    <button
+                      type="button"
+                      className="pb-btn pb-btn-marigold pb-btn-shadow"
+                      onClick={handleReadAloud}
+                      disabled={readingAloud || savingScript || speakersLoading}
+                      aria-busy={readingAloud}
+                    >
+                      {readingAloud ? (
+                        <>
+                          <Loader2 size={20} strokeWidth={2} className="spinner" aria-hidden="true" />
+                          <span>Preparing audio…</span>
+                        </>
+                      ) : (
+                        <>
+                          <Volume2 size={20} strokeWidth={2} aria-hidden="true" />
+                          <span>Read card aloud</span>
+                        </>
+                      )}
+                    </button>
+
+                    {telHref ? (
+                      <a
+                        href={telHref}
+                        className="pb-btn pb-btn-white pb-btn-shadow"
+                        aria-label={`Dial ${profile.display_name} using your device dialer`}
+                      >
+                        <PhoneCall size={18} strokeWidth={2.25} aria-hidden="true" />
+                        <span>Call {profile.display_name}</span>
+                      </a>
+                    ) : null}
+                  </div>
 
                   {!audioUrl ? (
                     <span

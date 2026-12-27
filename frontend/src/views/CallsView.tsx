@@ -49,6 +49,8 @@ interface CallsViewProps {
   activeProfile: FamilyProfile | null;
   profiles: FamilyProfile[];
   languages: LanguageInfo[];
+  sharedAudioFile?: File | null;
+  onConsumedSharedAudio?: () => void;
   onSelectProfile: (profileId: string) => void;
   onOpenFamily: () => void;
   onDataChanged: () => void;
@@ -194,6 +196,8 @@ export function CallsView({
   activeProfile,
   profiles,
   languages,
+  sharedAudioFile,
+  onConsumedSharedAudio,
   onSelectProfile,
   onOpenFamily,
   onDataChanged,
@@ -245,6 +249,18 @@ export function CallsView({
     activeLang?.name || activeProfile?.language_name || "Local language";
   const activeHtmlLang = toHtmlLang(activeProfile?.language_code);
   const isIndicProfile = activeHtmlLang !== "en";
+
+  // Shared audio from OS Web Share Target (staged locally — NEVER uploads without consent!)
+  const [stagedSharedAudio, setStagedSharedAudio] = useState<File | null>(null);
+  useEffect(() => {
+    if (!sharedAudioFile) return;
+    setStagedSharedAudio(sharedAudioFile);
+    setCaptureNotice({
+      tone: "info",
+      text: `Shared audio ready: ${sharedAudioFile.name}. Confirm verbal consent below before transcribing.`,
+    });
+    onConsumedSharedAudio?.();
+  }, [onConsumedSharedAudio, sharedAudioFile]);
 
   // Step 1: Consent gate state
   const [consentConfirmed, setConsentConfirmed] = useState(false);
@@ -1271,6 +1287,45 @@ export function CallsView({
           <p className="type-body-medium m0 calls-honest-note prose-measure">
             Browser recording captures local microphone or speakerphone audio only. No silent or phone-line interception.
           </p>
+
+          {stagedSharedAudio ? (
+            <Banner
+              tone="warning"
+              title="Shared recording staged"
+              onDismiss={() => setStagedSharedAudio(null)}
+            >
+              <div className="stack-2">
+                <span className="mono-data">{stagedSharedAudio.name}</span>
+                <span>
+                  Check two-party verbal consent below, then tap Upload shared audio to transcribe it for {activeProfile.display_name}.
+                </span>
+                <div className="calls-action-row">
+                  <button
+                    type="button"
+                    className="pb-btn pb-btn-green"
+                    disabled={gateLocked}
+                    aria-busy={uploading}
+                    onClick={async () => {
+                      const fileToSend = stagedSharedAudio;
+                      setStagedSharedAudio(null);
+                      await submitRecordingAudio(fileToSend, fileToSend.name);
+                    }}
+                  >
+                    <Upload size={18} strokeWidth={2.25} aria-hidden="true" />
+                    <span>Upload shared audio</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="pb-btn pb-btn-white"
+                    disabled={uploading}
+                    onClick={() => setStagedSharedAudio(null)}
+                  >
+                    <span>Dismiss</span>
+                  </button>
+                </div>
+              </div>
+            </Banner>
+          ) : null}
 
           <label
             htmlFor={consentCheckId}

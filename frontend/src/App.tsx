@@ -122,6 +122,87 @@ export function App() {
   const [isStandalone, setIsStandalone] = useState<boolean>(() =>
     readIsStandalone()
   );
+  const [sharedCallAudioFile, setSharedCallAudioFile] = useState<File | null>(null);
+  const [sharedDocFile, setSharedDocFile] = useState<File | null>(null);
+  const [sharedNoteText, setSharedNoteText] = useState<string | null>(null);
+
+  // Consume Android/OS Web Share Target payload staged by sw.js (never auto-uploads audio!)
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof caches === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("shared") !== "1") return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const cache = await caches.open("gharline-share-inbox");
+        const metaResp = await cache.match("/__shared__/meta");
+        const fileResp = await cache.match("/__shared__/file");
+        const meta = metaResp
+          ? ((await metaResp.json()) as {
+              title?: string;
+              text?: string;
+              url?: string;
+              file?: { name?: string; type?: string } | null;
+            })
+          : null;
+
+        let sharedFile: File | null = null;
+        if (fileResp) {
+          const blob = await fileResp.blob();
+          const encodedName = fileResp.headers.get("X-GharLine-Filename");
+          const fileName =
+            meta?.file?.name ||
+            (encodedName ? decodeURIComponent(encodedName) : "shared-file");
+          const mimeType =
+            meta?.file?.type || blob.type || "application/octet-stream";
+          sharedFile = new File([blob], fileName, { type: mimeType });
+        }
+
+        await cache.delete("/__shared__/meta");
+        await cache.delete("/__shared__/file");
+        if (cancelled) return;
+
+        if (sharedFile) {
+          const lower = sharedFile.name.toLowerCase();
+          const isAudio =
+            sharedFile.type.startsWith("audio/") ||
+            /\.(mp3|m4a|wav|ogg|opus|webm|mp4|aac|flac)$/.test(lower);
+          const isDoc =
+            sharedFile.type.startsWith("image/") ||
+            sharedFile.type === "application/pdf" ||
+            /\.(png|jpg|jpeg|tif|tiff|pdf|docx)$/.test(lower);
+          if (isAudio) {
+            setSharedCallAudioFile(sharedFile);
+            setActiveView("calls");
+          } else if (isDoc) {
+            setSharedDocFile(sharedFile);
+            setActiveView("bills");
+          }
+        } else if (meta) {
+          const combined = [meta.title, meta.text, meta.url]
+            .filter(Boolean)
+            .join(" — ")
+            .trim();
+          if (combined) {
+            setSharedNoteText(combined);
+            setActiveView("desk");
+          }
+        }
+      } catch {
+        // Ignore cache read failures
+      } finally {
+        params.delete("shared");
+        const query = params.toString();
+        const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+        window.history.replaceState({}, "", nextUrl);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -536,6 +617,8 @@ export function App() {
                 activeProfile={activeProfile}
                 profiles={profiles}
                 languages={languages}
+                sharedAudioFile={sharedCallAudioFile}
+                onConsumedSharedAudio={() => setSharedCallAudioFile(null)}
                 onSelectProfile={(id) => setActiveProfileId(id)}
                 onOpenFamily={handleOpenAddFirstMember}
                 onDataChanged={handleDeskDataChanged}
@@ -545,6 +628,8 @@ export function App() {
                 activeProfile={activeProfile}
                 profiles={profiles}
                 languages={languages}
+                sharedDocFile={sharedDocFile}
+                onConsumedSharedDoc={() => setSharedDocFile(null)}
                 onSelectProfile={(id) => setActiveProfileId(id)}
                 onOpenFamily={handleOpenAddFirstMember}
                 onDataChanged={handleDeskDataChanged}
@@ -581,8 +666,11 @@ export function App() {
                 speakers={speakers}
                 speakersLoading={speakersLoading}
                 ttsModelLabel={ttsModelLabel}
+                sharedNoteText={sharedNoteText}
+                onConsumedSharedNote={() => setSharedNoteText(null)}
                 onSelectProfile={(id) => setActiveProfileId(id)}
                 onOpenFamily={() => setActiveView("family")}
+                onOpenReminders={() => setActiveView("reminders")}
                 onDataChanged={handleDeskDataChanged}
                 onLastCallUpdated={handleLastCallUpdated}
               />

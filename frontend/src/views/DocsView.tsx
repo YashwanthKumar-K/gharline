@@ -52,6 +52,8 @@ interface DocsViewProps {
   activeProfile: FamilyProfile | null;
   profiles: FamilyProfile[];
   languages: LanguageInfo[];
+  sharedDocFile?: File | null;
+  onConsumedSharedDoc?: () => void;
   onSelectProfile: (profileId: string) => void;
   onOpenFamily: () => void;
   onDataChanged: () => void;
@@ -190,6 +192,8 @@ export function DocsView({
   activeProfile,
   profiles,
   languages,
+  sharedDocFile,
+  onConsumedSharedDoc,
   onSelectProfile,
   onOpenFamily,
   onDataChanged,
@@ -235,6 +239,30 @@ export function DocsView({
   const [docKind, setDocKind] = useState<DocKind>("electricity");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
+
+  // Accept shared image/PDF from OS Web Share Target without auto-uploading
+  useEffect(() => {
+    if (!sharedDocFile) return;
+    const ext = getFileExtension(sharedDocFile.name);
+    if (ext && !ALLOWED_EXTENSIONS.has(ext)) {
+      setUploadNotice({
+        tone: "error",
+        text: `Shared file "${sharedDocFile.name}" is not a supported format (PDF, PNG, JPG, TIFF, DOCX).`,
+      });
+    } else if (sharedDocFile.size > MAX_FILE_BYTES) {
+      setUploadNotice({
+        tone: "error",
+        text: `Shared file "${sharedDocFile.name}" exceeds the 20 MB limit.`,
+      });
+    } else {
+      setSelectedFile(sharedDocFile);
+      setUploadNotice({
+        tone: "info",
+        text: `Shared document ready: ${sharedDocFile.name}. Pick document type and press Explain document.`,
+      });
+    }
+    onConsumedSharedDoc?.();
+  }, [onConsumedSharedDoc, sharedDocFile]);
   const [loadingSample, setLoadingSample] = useState<
     "electricity" | "prescription" | null
   >(null);

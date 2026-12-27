@@ -55,6 +55,7 @@ export interface FamilyProfile {
   native_name?: string;
   tone_pref: TonePref | string;
   preferred_speaker: string;
+  phone_number?: string;
   memory_snippets: MemorySnippet[];
   memory_count: number;
   last_call_at: string | null;
@@ -70,6 +71,7 @@ export interface CreateProfileInput {
   language_code: string;
   tone_pref: TonePref;
   preferred_speaker?: string;
+  phone_number?: string;
 }
 
 export interface UpdateProfileInput {
@@ -78,6 +80,7 @@ export interface UpdateProfileInput {
   language_code?: string;
   tone_pref?: TonePref;
   preferred_speaker?: string;
+  phone_number?: string;
 }
 
 export interface VoiceNote {

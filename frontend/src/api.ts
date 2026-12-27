@@ -149,6 +149,7 @@ function normalizeProfile(raw: Record<string, unknown>): FamilyProfile {
     native_name: typeof raw.native_name === "string" ? raw.native_name : undefined,
     tone_pref: String(raw.tone_pref ?? "warm_respectful"),
     preferred_speaker: String(raw.preferred_speaker ?? ""),
+    phone_number: typeof raw.phone_number === "string" ? raw.phone_number : "",
     memory_snippets,
     memory_count:
       typeof raw.memory_count === "number" ? raw.memory_count : memory_snippets.length,

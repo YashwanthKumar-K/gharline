@@ -10,6 +10,37 @@
   "theme_color": "#1F3FD1",
   "lang": "en-IN",
   "categories": ["lifestyle", "productivity", "utilities"],
+  "share_target": {
+    "action": "/share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "media",
+          "accept": [
+            "audio/*",
+            "image/*",
+            "application/pdf",
+            ".mp3",
+            ".m4a",
+            ".wav",
+            ".ogg",
+            ".opus",
+            ".webm",
+            ".mp4",
+            ".png",
+            ".jpg",
+            ".jpeg",
+            ".pdf"
+          ]
+        }
+      ]
+    }
+  },
   "icons": [
     {
       "src": "/icons/icon-192.png",

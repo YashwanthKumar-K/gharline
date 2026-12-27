@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import uuid
 from pathlib import Path
@@ -108,6 +109,7 @@ def serialize_profile(row: sqlite3.Row | dict[str, Any], open_item_count: int) -
         "mix_label": lang_info["mix_label"],
         "tone_pref": row["tone_pref"],
         "preferred_speaker": row["preferred_speaker"],
+        "phone_number": row["phone_number"] if "phone_number" in row.keys() else "",
         "memory_snippets": memories,
         "memory_count": len(memories),
         "last_call_at": row["last_call_at"],
@@ -154,12 +156,34 @@ def _validate_relationship(raw: str | None) -> str:
     return cleaned
 
 
+_PHONE_ALLOWED_RE = re.compile(r"^\+?[\d\s\-()]+$")
+
+
+def normalize_phone_number(raw: str | None) -> tuple[str, str]:
+    """Validate optional contact phone number and return (display, match_digits)."""
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return "", ""
+    if len(cleaned) > 32:
+        raise ValueError("phone_number must be 32 characters or fewer.")
+    if not _PHONE_ALLOWED_RE.match(cleaned):
+        raise ValueError(
+            "phone_number may contain only digits, spaces, hyphens, parentheses, and a leading +."
+        )
+    digits = "".join(ch for ch in cleaned if ch.isdigit())
+    if len(digits) < 7 or len(digits) > 15:
+        raise ValueError("phone_number must contain between 7 and 15 digits.")
+    match_digits = digits[-10:] if len(digits) >= 10 else digits
+    return cleaned, match_digits
+
+
 class CreateProfileRequest(BaseModel):
     display_name: str
     relationship: str = ""
     language_code: str = DEFAULT_LANGUAGE_CODE
     tone_pref: str = "warm_respectful"
     preferred_speaker: str | None = None
+    phone_number: str = ""
     is_sample: bool = False
 
 
@@ -169,6 +193,7 @@ class UpdateProfileRequest(BaseModel):
     language_code: str | None = None
     tone_pref: str | None = None
     preferred_speaker: str | None = None
+    phone_number: str | None = None
     is_sample: bool | None = None
 
 
@@ -242,15 +267,18 @@ def create_profile(
     else:
         preferred_speaker = get_default_speaker(language_code)
 
+    phone_number, phone_match_digits = normalize_phone_number(body.phone_number)
+
     profile_id = str(uuid.uuid4())
     now = utc_now_iso()
     conn.execute(
         """
         INSERT INTO family_profiles (
             id, display_name, relationship, language_code, tone_pref,
-            preferred_speaker, memory_snippets_json, last_call_at,
+            preferred_speaker, phone_number, phone_match_digits,
+            memory_snippets_json, last_call_at,
             is_sample, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?, ?)
         """,
         (
             profile_id,
@@ -259,6 +287,8 @@ def create_profile(
             language_code,
             tone_pref,
             preferred_speaker,
+            phone_number,
+            phone_match_digits,
             1 if body.is_sample else 0,
             now,
             now,
@@ -321,12 +351,20 @@ def update_profile(
     if "is_sample" in updates and updates["is_sample"] is not None:
         is_sample = 1 if updates["is_sample"] else 0
 
+    phone_number = existing["phone_number"] if "phone_number" in existing.keys() else ""
+    phone_match_digits = (
+        existing["phone_match_digits"] if "phone_match_digits" in existing.keys() else ""
+    )
+    if "phone_number" in updates:
+        phone_number, phone_match_digits = normalize_phone_number(updates["phone_number"])
+
     now = utc_now_iso()
     conn.execute(
         """
         UPDATE family_profiles
         SET display_name = ?, relationship = ?, language_code = ?, tone_pref = ?,
-            preferred_speaker = ?, is_sample = ?, updated_at = ?
+            preferred_speaker = ?, phone_number = ?, phone_match_digits = ?,
+            is_sample = ?, updated_at = ?
         WHERE id = ?
         """,
         (
@@ -335,6 +373,8 @@ def update_profile(
             new_language_code,
             tone_pref,
             preferred_speaker,
+            phone_number,
+            phone_match_digits,
             is_sample,
             now,
             profile_id,

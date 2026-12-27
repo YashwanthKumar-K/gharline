@@ -1,9 +1,15 @@
-/* GharLine minimal app-shell service worker.
- * Honest scope: caches static app-shell assets only.
+/* GharLine minimal app-shell + Web Share Target service worker.
+ * Honest scope: caches static app-shell assets only and temporarily stages
+ * OS Share Sheet payloads locally until the app opens and routes them
+ * (audio -> Calls consent gate; image/PDF -> Bills; text -> Call desk).
  * Never caches /api/* requests, never fakes background push notifications,
- * and never queues API mutations while offline.
+ * and never uploads shared audio without explicit two-party consent.
  */
-const CACHE_NAME = "gharline-shell-v1";
+const CACHE_NAME = "gharline-shell-v2";
+const SHARE_CACHE_NAME = "gharline-share-inbox";
+const SHARED_META_URL = "/__shared__/meta";
+const SHARED_FILE_URL = "/__shared__/file";
+
 const SHELL_ASSETS = [
   "/",
   "/index.html",
@@ -29,7 +35,7 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== CACHE_NAME)
+            .filter((key) => key !== CACHE_NAME && key !== SHARE_CACHE_NAME)
             .map((staleKey) => caches.delete(staleKey))
         )
       )
@@ -47,13 +53,75 @@ function isStaticShellPath(pathname) {
   );
 }
 
+async function handleShareTargetPost(request) {
+  try {
+    const formData = await request.formData();
+    const title = String(formData.get("title") || "").trim();
+    const text = String(formData.get("text") || "").trim();
+    const sharedUrl = String(formData.get("url") || "").trim();
+    const media = formData.get("media");
+
+    const cache = await caches.open(SHARE_CACHE_NAME);
+    await cache.delete(SHARED_FILE_URL);
+
+    let fileMeta = null;
+    if (media && typeof media !== "string" && typeof media.arrayBuffer === "function" && media.size > 0) {
+      const contentType = media.type || "application/octet-stream";
+      const fileName = media.name || "shared-file";
+      const buf = await media.arrayBuffer();
+      await cache.put(
+        SHARED_FILE_URL,
+        new Response(buf, {
+          headers: {
+            "Content-Type": contentType,
+            "X-GharLine-Filename": encodeURIComponent(fileName),
+          },
+        })
+      );
+      fileMeta = {
+        name: fileName,
+        type: contentType,
+        size: media.size,
+      };
+    }
+
+    await cache.put(
+      SHARED_META_URL,
+      new Response(
+        JSON.stringify({
+          title,
+          text,
+          url: sharedUrl,
+          file: fileMeta,
+          receivedAt: new Date().toISOString(),
+        }),
+        { headers: { "Content-Type": "application/json" } }
+      )
+    );
+  } catch {
+    // Still redirect back into the app shell so the user never lands on a broken POST page.
+  }
+  return Response.redirect("/?shared=1", 303);
+}
+
 self.addEventListener("fetch", (event) => {
   const { request } = event;
-  if (request.method !== "GET") return;
-
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+
+  // Handle Android/OS Web Share Target POST locally without touching /api/*
+  if (request.method === "POST" && url.pathname === "/share-target") {
+    event.respondWith(handleShareTargetPost(request));
+    return;
+  }
+
+  if (request.method !== "GET") return;
   if (url.pathname.startsWith("/api/")) return;
+
+  if (url.pathname === "/share-target") {
+    event.respondWith(Response.redirect("/", 303));
+    return;
+  }
 
   // Navigation requests: network first, falling back to cached app shell offline.
   if (request.mode === "navigate") {

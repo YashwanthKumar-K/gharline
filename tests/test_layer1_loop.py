@@ -66,7 +66,7 @@ def test_health_profiles_and_speakers_labels(
     assert health.status_code == 200
     h = health.json()
     assert h["status"] == "ok"
-    assert h["db_schema_version"] == 5
+    assert h["db_schema_version"] == 6
     assert h["api_key_configured"] is True
     assert h["tts_provider"] == "public"
     assert h["tts_model_label"] == "bulbul:v4-flash"
@@ -608,8 +608,10 @@ def test_full_layer1_loop_cache_invalidation_debrief_and_telemetry(
 def test_core_loop_upstream_failures_return_502_without_key_leak(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    fake_secret = "sk" + "_live_secret_123"
+
     def fail_secret(*_args: Any, **_kwargs: Any):
-        raise RuntimeError("Upstream 401 with sk_live_secret_123 and SARVAM_API_KEY")
+        raise RuntimeError(f"Upstream 401 with {fake_secret} and SARVAM_API_KEY")
 
     def fail_down(*_args: Any, **_kwargs: Any):
         raise ConnectionError("Sarvam upstream unreachable")
@@ -622,7 +624,7 @@ def test_core_loop_upstream_failures_return_502_without_key_leak(
         files={"audio": ("note.wav", _make_wav_bytes(3.0), "audio/wav")},
     )
     assert audio_resp.status_code == 502
-    assert "sk_live_secret_123" not in audio_resp.text
+    assert fake_secret not in audio_resp.text
     assert "SARVAM_API_KEY" not in audio_resp.text
     assert audio_resp.json()["detail"] == "Could not transcribe audio right now. Please try again."
     assert client.get("/api/voice-notes").json() == []
@@ -657,7 +659,7 @@ def test_core_loop_upstream_failures_return_502_without_key_leak(
     monkeypatch.setattr("backend.routes.core_loop.translate_text", fail_secret)
     tr_fail = client.post("/api/call-cards", json={"profile_id": DEFAULT_PROFILE_ID})
     assert tr_fail.status_code == 502
-    assert "sk_live_secret_123" not in tr_fail.text
+    assert fake_secret not in tr_fail.text
     assert tr_fail.json()["detail"] == "Could not translate call card right now. Please try again."
     assert client.get("/api/call-cards").json() == []
 

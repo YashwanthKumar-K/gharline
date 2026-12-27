@@ -97,6 +97,7 @@ export function ProfilesView({
 }: ProfilesViewProps) {
   const nameId = useId();
   const relationshipId = useId();
+  const phoneId = useId();
   const languageId = useId();
   const speakerId = useId();
   const memoryInputId = useId();
@@ -111,6 +112,7 @@ export function ProfilesView({
   // Form drafts
   const [draftName, setDraftName] = useState("");
   const [draftRelationship, setDraftRelationship] = useState("");
+  const [draftPhone, setDraftPhone] = useState("");
   const [draftLanguage, setDraftLanguage] = useState("te-IN");
   const [draftTone, setDraftTone] = useState<TonePref>("warm_respectful");
   const [draftSpeaker, setDraftSpeaker] = useState("");
@@ -175,6 +177,7 @@ export function ProfilesView({
     setIsCreating(true);
     setDraftName("");
     setDraftRelationship("");
+    setDraftPhone("");
     setDraftLanguage(defaultLang);
     setDraftTone("warm_respectful");
     setDraftSpeaker(defaultLangObj?.default_speaker ?? "");
@@ -207,6 +210,7 @@ export function ProfilesView({
     syncedProfileIdRef.current = selectedProfile.id;
     setDraftName(selectedProfile.display_name);
     setDraftRelationship(selectedProfile.relationship || "");
+    setDraftPhone(selectedProfile.phone_number || "");
     setDraftLanguage(selectedProfile.language_code);
     setDraftTone(normalizeTone(selectedProfile.tone_pref));
     setDraftSpeaker(selectedProfile.preferred_speaker || "");
@@ -313,6 +317,7 @@ export function ProfilesView({
     return (
       draftName !== selectedProfile.display_name ||
       draftRelationship !== (selectedProfile.relationship || "") ||
+      draftPhone !== (selectedProfile.phone_number || "") ||
       draftLanguage !== selectedProfile.language_code ||
       draftTone !== normalizeTone(selectedProfile.tone_pref) ||
       draftSpeaker !== (selectedProfile.preferred_speaker || "")
@@ -320,6 +325,7 @@ export function ProfilesView({
   }, [
     draftLanguage,
     draftName,
+    draftPhone,
     draftRelationship,
     draftSpeaker,
     draftTone,
@@ -345,6 +351,7 @@ export function ProfilesView({
         const created = await createProfile({
           display_name: displayName,
           relationship: draftRelationship.trim(),
+          phone_number: draftPhone.trim(),
           language_code: draftLanguage,
           tone_pref: draftTone,
           preferred_speaker: draftSpeaker || undefined,
@@ -354,6 +361,7 @@ export function ProfilesView({
         await onProfilesChanged(created.id);
         setDraftName(created.display_name);
         setDraftRelationship(created.relationship || "");
+        setDraftPhone(created.phone_number || "");
         setDraftLanguage(created.language_code);
         setDraftTone(normalizeTone(created.tone_pref));
         setDraftSpeaker(created.preferred_speaker || "");
@@ -365,6 +373,7 @@ export function ProfilesView({
         const updated = await updateProfile(selectedProfile.id, {
           display_name: displayName,
           relationship: draftRelationship.trim(),
+          phone_number: draftPhone.trim(),
           language_code: draftLanguage,
           tone_pref: draftTone,
           preferred_speaker: draftSpeaker || undefined,
@@ -372,6 +381,7 @@ export function ProfilesView({
         await onProfilesChanged(updated.id);
         setDraftName(updated.display_name);
         setDraftRelationship(updated.relationship || "");
+        setDraftPhone(updated.phone_number || "");
         setDraftLanguage(updated.language_code);
         setDraftTone(normalizeTone(updated.tone_pref));
         setDraftSpeaker(updated.preferred_speaker || "");
@@ -687,14 +697,26 @@ export function ProfilesView({
               </div>
 
               {!isCreating && selectedProfile ? (
-                <button
-                  type="button"
-                  className="m3-btn m3-btn-tonal"
-                  onClick={() => onOpenCallDesk(selectedProfile.id)}
-                >
-                  <PhoneCall size={20} strokeWidth={1.75} aria-hidden="true" />
-                  <span>Open call desk</span>
-                </button>
+                <div className="row-wrap" style={{ gap: "var(--space-2)" }}>
+                  {selectedProfile.phone_number ? (
+                    <a
+                      href={`tel:${selectedProfile.phone_number.replace(/[^\d+]/g, "")}`}
+                      className="m3-btn m3-btn-outlined"
+                      aria-label={`Dial ${selectedProfile.display_name} using your device dialer`}
+                    >
+                      <PhoneCall size={18} strokeWidth={1.75} aria-hidden="true" />
+                      <span>Call {selectedProfile.display_name}</span>
+                    </a>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="m3-btn m3-btn-tonal"
+                    onClick={() => onOpenCallDesk(selectedProfile.id)}
+                  >
+                    <PhoneCall size={20} strokeWidth={1.75} aria-hidden="true" />
+                    <span>Open call desk</span>
+                  </button>
+                </div>
               ) : null}
             </div>
 
@@ -730,6 +752,26 @@ export function ProfilesView({
                     disabled={saving}
                   />
                 </div>
+              </div>
+
+              <div className="stack-2">
+                <label htmlFor={phoneId} className="type-label-medium">
+                  Phone number (optional)
+                </label>
+                <input
+                  id={phoneId}
+                  type="tel"
+                  inputMode="tel"
+                  className="m3-input mono-data"
+                  value={draftPhone}
+                  onChange={(e) => setDraftPhone(e.target.value)}
+                  placeholder="+91 00000 00001"
+                  maxLength={32}
+                  disabled={saving}
+                />
+                <p className="type-body-small m0 muted">
+                  Stored locally to show a quick Call link on the Call desk and Family card.
+                </p>
               </div>
 
               <div className="stack-2">
