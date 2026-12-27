@@ -62,6 +62,18 @@ class AutoDebriefResult(BaseModel):
     new_memories: list[str] = Field(default_factory=list)
 
 
+class DocumentExplanationResult(BaseModel):
+    summary_title: str = Field(min_length=1, max_length=160)
+    issuer: str = Field(min_length=1, max_length=160)
+    amount_inr: str | None = Field(default=None, max_length=80)
+    due_date: str | None = Field(default=None, max_length=80)
+    account_ref: str | None = Field(default=None, max_length=120)
+    actions: list[str] = Field(default_factory=list)
+    red_flags: list[str] = Field(default_factory=list)
+    explanation_en: str = Field(min_length=1, max_length=2400)
+    explanation_local: str = Field(min_length=1, max_length=3200)
+
+
 _NULLABLE_STRING = {"anyOf": [{"type": "string"}, {"type": "null"}]}
 
 _OPEN_ITEM_SCHEMA: dict[str, Any] = {
@@ -140,6 +152,33 @@ _AUTO_DEBRIEF_SCHEMA: dict[str, Any] = {
         "resolved_item_ids",
         "new_open_items",
         "new_memories",
+    ],
+    "additionalProperties": False,
+}
+
+_DOC_EXPLAIN_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "summary_title": {"type": "string"},
+        "issuer": {"type": "string"},
+        "amount_inr": _NULLABLE_STRING,
+        "due_date": _NULLABLE_STRING,
+        "account_ref": _NULLABLE_STRING,
+        "actions": {"type": "array", "items": {"type": "string"}},
+        "red_flags": {"type": "array", "items": {"type": "string"}},
+        "explanation_en": {"type": "string"},
+        "explanation_local": {"type": "string"},
+    },
+    "required": [
+        "summary_title",
+        "issuer",
+        "amount_inr",
+        "due_date",
+        "account_ref",
+        "actions",
+        "red_flags",
+        "explanation_en",
+        "explanation_local",
     ],
     "additionalProperties": False,
 }
@@ -818,4 +857,104 @@ def generate_auto_debrief(
         ),
         "new_open_items": new_items,
         "new_memories": cleaned_memories,
+    }
+
+
+_MAX_DOC_OCR_CHARS = 12000
+
+
+def explain_document(
+    raw_ocr_text: str,
+    doc_kind: str,
+    profile: dict[str, Any] | None = None,
+    *,
+    usage_out: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Explain an OCR'd bill, notice, or prescription in plain English and target language."""
+    ocr = (raw_ocr_text or "").strip()
+    if not ocr:
+        raise ValueError("Cannot explain an empty OCR transcript.")
+    if len(ocr) > _MAX_DOC_OCR_CHARS:
+        ocr = ocr[:_MAX_DOC_OCR_CHARS] + "\n[truncated for length]"
+
+    prof = profile or {}
+    name = prof.get("display_name") or "family member"
+    lang = _language_context(prof)
+    kind_label = (doc_kind or "other").strip().lower()
+
+    if lang["code"] == "en-IN":
+        local_rule = (
+            "- explanation_local: warm, plain everyday Indian English explanation (3-5 short sentences) "
+            "clearly stating the issuer, amount, units, dates, and medicine dosages/actions so a parent can verify it."
+        )
+        local_ph = "warm plain English explanation for reading aloud"
+    else:
+        local_rule = (
+            f"- explanation_local: warm, simple everyday spoken {lang['name']} ({lang['native_name']}) "
+            f"in {lang['script_name']} script (3-5 short sentences, NOT Telugu unless language is te-IN). "
+            "Preserve exact rupee amounts, kWh/units, dates, IDs, and medicine names/dosages clearly so it sounds natural when read aloud."
+        )
+        local_ph = f"simple spoken {lang['name']} explanation in {lang['script_name']} script"
+
+    example_json = (
+        '{"summary_title":"Electricity bill due 05 Jan 2027",'
+        '"issuer":"Demo Power Corp",'
+        '"amount_inr":"1,428.50",'
+        '"due_date":"05 Jan 2027",'
+        '"account_ref":"DEMO-000-4821",'
+        '"actions":["Verify consumer ID and pay 1,428.50 before 05 Jan 2027"],'
+        '"red_flags":["Late fee of 50 applies after due date"],'
+        '"explanation_en":"Short plain English summary with exact figures.",'
+        f'"explanation_local":"{local_ph}"}}'
+    )
+    system_prompt = (
+        "You are a careful, plain-language reading aid explaining a scanned bill, notice, or "
+        f"prescription so a student can double-check it and share it clearly with {name}.\n"
+        f"Target language: {lang['name']} ({lang['native_name']}, {lang['code']}).\n"
+        f"{lang['tone_note']}\n"
+        "ACCURACY RULES:\n"
+        "- Copy exact rupee amounts, units (for example kWh), dates, account/consumer IDs, late fees, "
+        "and medicine names/dosages/timings strictly from the OCR text. NEVER invent or alter figures.\n"
+        "- Some blocks may contain HTML <table> markup; read rows and columns accurately.\n"
+        "- summary_title: brief factual English heading (<=10 words).\n"
+        "- issuer: utility, bank, clinic, or organization name from the document (or 'Unknown issuer').\n"
+        "- amount_inr: exact total payable amount string (for example '1,428.50') or null if none.\n"
+        "- due_date: exact due or follow-up date string from the document or null if none.\n"
+        "- account_ref: consumer/account/bill/patient reference ID or null if none.\n"
+        "- actions: 1 to 4 concise practical steps (English) grounded in the document.\n"
+        "- red_flags: 0 to 4 grounded cautions such as late fees, disconnection risk, urgent dates, "
+        "or reminding to verify handwritten/medicine dosages directly with the doctor or pharmacist.\n"
+        "- explanation_en: calm 3-5 sentence plain English explanation with exact key details.\n"
+        f"{local_rule}\n"
+        "- Do NOT echo the input OCR text verbatim.\n"
+        f"Return ONLY a JSON object with exact keys: {example_json}"
+    )
+    user_prompt = (
+        f"Document type: {kind_label}\n"
+        f"Target language: {lang['name']} ({lang['native_name']}, {lang['code']})\n\n"
+        f"Extracted OCR text:\n{ocr}"
+    )
+
+    result = _call_structured_json(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        schema_name="explain_document",
+        json_schema=_DOC_EXPLAIN_SCHEMA,
+        model_cls=DocumentExplanationResult,
+        example_json=example_json,
+        max_tokens=DEFAULT_MAX_TOKENS,
+        temperature=0.2,
+        usage_out=usage_out,
+    )
+    data = result.model_dump()
+    return {
+        "issuer": str(data.get("issuer") or "Unknown issuer").strip(),
+        "amount_inr": str(data["amount_inr"]).strip() if data.get("amount_inr") else None,
+        "due_date": str(data["due_date"]).strip() if data.get("due_date") else None,
+        "account_ref": str(data["account_ref"]).strip() if data.get("account_ref") else None,
+        "actions": [str(a).strip() for a in (data.get("actions") or []) if str(a).strip()][:6],
+        "red_flags": [str(r).strip() for r in (data.get("red_flags") or []) if str(r).strip()][:6],
+        "explanation_en": str(data.get("explanation_en") or "").strip(),
+        "explanation_local": str(data.get("explanation_local") or "").strip(),
+        "summary_title": str(data.get("summary_title") or "").strip(),
     }

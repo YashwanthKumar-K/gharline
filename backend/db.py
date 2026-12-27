@@ -11,7 +11,7 @@ from typing import Iterator
 from backend.config import REPO_ROOT, get_settings
 
 DEFAULT_PROFILE_ID = "00000000-0000-4000-8000-000000000001"
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 4
 
 
 def utc_now_iso() -> str:
@@ -229,6 +229,50 @@ def _apply_v3(conn: sqlite3.Connection) -> None:
     )
 
 
+_V4_DDL = """
+CREATE TABLE IF NOT EXISTS documents (
+    id                    TEXT PRIMARY KEY,
+    profile_id            TEXT REFERENCES family_profiles(id) ON DELETE SET NULL,
+    doc_kind              TEXT NOT NULL CHECK (doc_kind IN ('electricity','water','bank','hospital','prescription','other')),
+    original_filename     TEXT NOT NULL,
+    file_sha256           TEXT NOT NULL,
+    file_path             TEXT,
+    provider_job_id       TEXT,
+    job_status            TEXT NOT NULL CHECK (job_status IN ('uploaded','processing','completed','partially_completed','failed','rejected')) DEFAULT 'uploaded',
+    page_count            INTEGER,
+    raw_ocr_text          TEXT,
+    explanation_en        TEXT,
+    explanation_te        TEXT,
+    extracted_fields_json TEXT NOT NULL DEFAULT '{}',
+    doc_ai_model          TEXT,
+    translation_model     TEXT,
+    disclaimer_text       TEXT NOT NULL,
+    is_sample             INTEGER NOT NULL DEFAULT 0,
+    error_message         TEXT,
+    tts_audio_path        TEXT,
+    tts_audio_mime        TEXT,
+    tts_model             TEXT,
+    tts_speaker           TEXT,
+    language_code         TEXT NOT NULL DEFAULT 'te-IN',
+    created_at            TEXT NOT NULL,
+    completed_at          TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_documents_sha
+    ON documents(file_sha256);
+CREATE INDEX IF NOT EXISTS idx_documents_profile
+    ON documents(profile_id, created_at DESC);
+"""
+
+
+def _apply_v4(conn: sqlite3.Connection) -> None:
+    conn.executescript(_V4_DDL)
+    now = utc_now_iso()
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+        (4, now),
+    )
+
+
 def _seed_default_profile(conn: sqlite3.Connection) -> None:
     row = conn.execute("SELECT id FROM family_profiles LIMIT 1").fetchone()
     if row is not None:
@@ -282,6 +326,9 @@ def init_db(db_path: Path | str | None = None) -> int:
             conn.commit()
         if version < 3:
             _apply_v3(conn)
+            conn.commit()
+        if version < 4:
+            _apply_v4(conn)
             conn.commit()
         _seed_default_profile(conn)
         conn.commit()

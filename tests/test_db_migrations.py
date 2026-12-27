@@ -21,12 +21,12 @@ def _load_leak_scan_module():
 def test_migrations_and_seed_are_idempotent(tmp_path: Path) -> None:
     db_file = tmp_path / "test.db"
 
-    assert init_db(db_file) == 3
-    assert init_db(db_file) == 3
+    assert init_db(db_file) == 4
+    assert init_db(db_file) == 4
 
     conn = connect_db(db_file)
     try:
-        assert get_schema_version(conn) == 3
+        assert get_schema_version(conn) == 4
         journal_mode = conn.execute("PRAGMA journal_mode;").fetchone()[0]
         assert str(journal_mode).lower() == "wal"
         fk_enabled = conn.execute("PRAGMA foreign_keys;").fetchone()[0]
@@ -67,7 +67,7 @@ def test_migrations_and_seed_are_idempotent(tmp_path: Path) -> None:
         }.issubset(debrief_cols)
 
         migrations = conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0]
-        assert migrations == 3
+        assert migrations == 4
 
         profiles = conn.execute("SELECT * FROM family_profiles").fetchall()
         assert len(profiles) == 1

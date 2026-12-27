@@ -19,6 +19,7 @@ LLM_CACHED_INPUT_RATE_PER_1M = 0.25
 LLM_OUTPUT_RATE_PER_1M = 25.00
 TRANSLATE_RATE_PER_1K_CHARS = 2.00
 TTS_V4_FLASH_RATE_PER_1K_CHARS = 2.00
+DOC_AI_PARSE_RATE_PER_PAGE = 0.50
 
 
 def estimate_stt_inr(duration_sec: float | None) -> float:
@@ -59,6 +60,14 @@ def estimate_tts_inr(char_count: int, *, cache_hit: bool = False) -> float:
     if cache_hit or char_count <= 0:
         return 0.0
     return round((char_count / 1000.0) * TTS_V4_FLASH_RATE_PER_1K_CHARS, 6)
+
+
+def estimate_doc_ai_parse_inr(
+    page_count: int | None, *, cache_hit: bool = False
+) -> float:
+    if cache_hit or page_count is None or page_count <= 0:
+        return 0.0
+    return round(int(page_count) * DOC_AI_PARSE_RATE_PER_PAGE, 6)
 
 
 def record_event(

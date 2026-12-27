@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AudioLines, Moon, PhoneCall, Plus, Sun, Users } from "lucide-react";
+import { AudioLines, FileText, Moon, PhoneCall, Plus, Sun, Users } from "lucide-react";
 import {
   ApiError,
   fetchLanguages,
@@ -18,10 +18,11 @@ import type {
   TelemetrySummary,
 } from "./types";
 import { CallsView } from "./views/CallsView";
+import { DocsView } from "./views/DocsView";
 import { HomeView } from "./views/HomeView";
 import { ProfilesView } from "./views/ProfilesView";
 
-type PrimaryView = "desk" | "family" | "calls";
+type PrimaryView = "desk" | "family" | "calls" | "bills";
 type ThemePref = "auto" | "light" | "dark";
 
 function resolveTheme(pref: ThemePref): "light" | "dark" {
@@ -285,6 +286,16 @@ export function App() {
                 <AudioLines size={18} strokeWidth={2.25} aria-hidden="true" />
                 <span>Calls</span>
               </button>
+
+              <button
+                type="button"
+                aria-current={activeView === "bills" ? "page" : undefined}
+                onClick={() => setActiveView("bills")}
+                className={`header-nav-item${activeView === "bills" ? " header-nav-item-active" : ""}`}
+              >
+                <FileText size={18} strokeWidth={2.25} aria-hidden="true" />
+                <span>Bills</span>
+              </button>
             </nav>
           </div>
 
@@ -393,6 +404,15 @@ export function App() {
                 onOpenFamily={handleOpenAddFirstMember}
                 onDataChanged={handleDeskDataChanged}
               />
+            ) : activeView === "bills" ? (
+              <DocsView
+                activeProfile={activeProfile}
+                profiles={profiles}
+                languages={languages}
+                onSelectProfile={(id) => setActiveProfileId(id)}
+                onOpenFamily={handleOpenAddFirstMember}
+                onDataChanged={handleDeskDataChanged}
+              />
             ) : !activeProfile ? (
               <section className="stack-4 app-status-measure">
                 <h1 className="type-headline-large m0">Call desk</h1>
@@ -454,6 +474,15 @@ export function App() {
         >
           <AudioLines size={20} strokeWidth={2.25} aria-hidden="true" />
           <span>Calls</span>
+        </button>
+        <button
+          type="button"
+          className="bottom-nav-link"
+          aria-current={activeView === "bills" ? "page" : undefined}
+          onClick={() => setActiveView("bills")}
+        >
+          <FileText size={20} strokeWidth={2.25} aria-hidden="true" />
+          <span>Bills</span>
         </button>
       </nav>
     </div>

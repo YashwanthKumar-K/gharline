@@ -90,19 +90,19 @@ def test_v2_to_v3_migration_is_idempotent_and_preserves_existing_rows(
     finally:
         conn.close()
 
-    assert init_db(db_file) == 3
-    assert init_db(db_file) == 3
+    assert init_db(db_file) == 4
+    assert init_db(db_file) == 4
 
     conn = connect_db(db_file)
     try:
-        assert get_schema_version(conn) == 3
+        assert get_schema_version(conn) == 4
         versions = [
             row[0]
             for row in conn.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
         ]
-        assert versions == [1, 2, 3]
+        assert versions == [1, 2, 3, 4]
 
         tables = {
             row[0]

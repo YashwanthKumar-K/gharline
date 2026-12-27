@@ -1,4 +1,5 @@
 import type {
+  AddDocumentFollowUpInput,
   ApplyDebriefInput,
   ApplyDebriefResponse,
   AutoDebriefDraft,
@@ -10,6 +11,11 @@ import type {
   CreateProfileInput,
   Debrief,
   DebriefCreateResponse,
+  DocKind,
+  DocumentExtractedFields,
+  DocumentReadAloudResponse,
+  DocumentRecord,
+  DocumentStatus,
   FamilyProfile,
   HealthResponse,
   ItemKind,
@@ -1053,4 +1059,233 @@ export async function deleteCallRecording(id: string): Promise<void> {
     `/api/call-recordings/${encodeURIComponent(id)}`,
     { method: "DELETE" }
   );
+}
+
+/* ============================================================
+   Layer 4 — Bill / Notice Explainer (Document AI + Plain Summary)
+   ============================================================ */
+export const DEFAULT_DOCUMENT_DISCLAIMER =
+  "AI reading aid only — verify amounts, due dates, account details, and medicine dosages directly against the original document, bank, utility, or doctor.";
+
+const VALID_DOC_KINDS = new Set<DocKind>([
+  "electricity",
+  "water",
+  "bank",
+  "hospital",
+  "prescription",
+  "other",
+]);
+
+const VALID_DOCUMENT_STATUSES = new Set<DocumentStatus>([
+  "uploaded",
+  "processing",
+  "completed",
+  "partially_completed",
+  "failed",
+  "rejected",
+]);
+
+function normalizeDocKind(value: unknown): DocKind {
+  const str = String(value ?? "other").toLowerCase() as DocKind;
+  return VALID_DOC_KINDS.has(str) ? str : "other";
+}
+
+function normalizeDocumentStatus(value: unknown): DocumentStatus {
+  const str = String(value ?? "uploaded").toLowerCase() as DocumentStatus;
+  if (str === ("partiallycompleted" as DocumentStatus)) {
+    return "partially_completed";
+  }
+  return VALID_DOCUMENT_STATUSES.has(str) ? str : "uploaded";
+}
+
+function toOptionalString(value: unknown): string | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  return null;
+}
+
+function normalizeDocumentExtractedFields(
+  value: unknown
+): DocumentExtractedFields {
+  const obj = parseJsonObject(value);
+  const actionsRaw = parseJsonArray<unknown>(obj.actions);
+  const redFlagsRaw = parseJsonArray<unknown>(obj.red_flags);
+  return {
+    issuer: toOptionalString(obj.issuer),
+    amount_inr: toOptionalString(obj.amount_inr),
+    due_date: toOptionalString(obj.due_date),
+    account_ref: toOptionalString(obj.account_ref),
+    actions: actionsRaw.map((entry) => String(entry).trim()).filter(Boolean),
+    red_flags: redFlagsRaw.map((entry) => String(entry).trim()).filter(Boolean),
+    summary_title: toOptionalString(obj.summary_title),
+  };
+}
+
+function normalizeDocumentRecord(raw: Record<string, unknown>): DocumentRecord {
+  const docObj = (raw.document ?? raw) as Record<string, unknown>;
+  const explanationLocal =
+    typeof docObj.explanation_local === "string"
+      ? docObj.explanation_local
+      : typeof docObj.explanation_te === "string"
+        ? docObj.explanation_te
+        : null;
+  const explanationTe =
+    typeof docObj.explanation_te === "string"
+      ? docObj.explanation_te
+      : explanationLocal;
+  const disclaimerRaw = toOptionalString(docObj.disclaimer_text ?? raw.disclaimer_text);
+  const cacheHitRaw =
+    raw.cache_hit !== undefined ? raw.cache_hit : docObj.cache_hit;
+  return {
+    id: String(docObj.id ?? ""),
+    profile_id: toOptionalString(docObj.profile_id),
+    language_code: toOptionalString(docObj.language_code),
+    doc_kind: normalizeDocKind(docObj.doc_kind),
+    original_filename: String(docObj.original_filename ?? "document"),
+    file_sha256: String(docObj.file_sha256 ?? ""),
+    provider_job_id: toOptionalString(docObj.provider_job_id),
+    job_status: normalizeDocumentStatus(docObj.job_status),
+    page_count:
+      docObj.page_count === null || docObj.page_count === undefined
+        ? 0
+        : Number(docObj.page_count) || 0,
+    raw_ocr_text:
+      typeof docObj.raw_ocr_text === "string" ? docObj.raw_ocr_text : null,
+    explanation_en:
+      typeof docObj.explanation_en === "string" ? docObj.explanation_en : null,
+    explanation_local: explanationLocal,
+    explanation_te: explanationTe,
+    extracted_fields: normalizeDocumentExtractedFields(
+      docObj.extracted_fields ?? docObj.extracted_fields_json
+    ),
+    doc_ai_model: toOptionalString(docObj.doc_ai_model),
+    translation_model: toOptionalString(docObj.translation_model),
+    tts_model: toOptionalString(docObj.tts_model),
+    tts_speaker: toOptionalString(docObj.tts_speaker),
+    audio_url: toOptionalString(docObj.audio_url ?? raw.audio_url),
+    disclaimer_text: disclaimerRaw ?? DEFAULT_DOCUMENT_DISCLAIMER,
+    cache_hit: Boolean(cacheHitRaw),
+    is_sample: Boolean(docObj.is_sample),
+    error_message: toOptionalString(docObj.error_message),
+    explanation_error: toOptionalString(
+      raw.explanation_error ?? docObj.explanation_error
+    ),
+    poll_error: toOptionalString(raw.poll_error ?? docObj.poll_error),
+    created_at: String(docObj.created_at ?? ""),
+    completed_at: toOptionalString(docObj.completed_at),
+  };
+}
+
+export async function listDocuments(
+  profileId?: string
+): Promise<DocumentRecord[]> {
+  const url = profileId
+    ? `/api/documents?profile_id=${encodeURIComponent(profileId)}`
+    : "/api/documents";
+  const data = await requestJson<unknown>(url);
+  const items = Array.isArray(data)
+    ? data
+    : Array.isArray((data as { documents?: unknown[] }).documents)
+      ? (data as { documents: unknown[] }).documents
+      : [];
+  return items.map((item) =>
+    normalizeDocumentRecord(item as Record<string, unknown>)
+  );
+}
+
+export async function getDocument(id: string): Promise<DocumentRecord> {
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/documents/${encodeURIComponent(id)}`
+  );
+  return normalizeDocumentRecord(raw);
+}
+
+export async function uploadDocument(
+  formData: FormData
+): Promise<DocumentRecord> {
+  const raw = await requestJson<Record<string, unknown>>("/api/documents", {
+    method: "POST",
+    body: formData,
+  });
+  return normalizeDocumentRecord(raw);
+}
+
+export async function loadSampleDocument(
+  sampleKey: "electricity" | "prescription",
+  profileId?: string | null
+): Promise<DocumentRecord> {
+  const payload: Record<string, unknown> = { sample_key: sampleKey };
+  if (profileId) payload.profile_id = profileId;
+  const raw = await requestJson<Record<string, unknown>>(
+    "/api/documents/load-sample",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  return normalizeDocumentRecord(raw);
+}
+
+export async function readDocumentAloud(
+  id: string,
+  speaker?: string,
+  pace?: number
+): Promise<DocumentReadAloudResponse> {
+  const payload: Record<string, unknown> = {};
+  if (speaker) payload.speaker = speaker;
+  if (typeof pace === "number" && Number.isFinite(pace)) payload.pace = pace;
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/documents/${encodeURIComponent(id)}/read-aloud`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  const normalizedDoc = normalizeDocumentRecord(raw);
+  return {
+    document: normalizedDoc,
+    audio_url: String(
+      raw.audio_url ??
+        normalizedDoc.audio_url ??
+        `/api/documents/${encodeURIComponent(id)}/audio`
+    ),
+    cache_hit: Boolean(raw.cache_hit),
+    model_label: String(
+      raw.model_label ?? normalizedDoc.tts_model ?? "bulbul:v4-flash"
+    ),
+    speaker: normalizedDoc.tts_speaker ?? speaker,
+    estimated_inr:
+      typeof raw.estimated_inr === "number" ? raw.estimated_inr : null,
+    latency_ms: typeof raw.latency_ms === "number" ? raw.latency_ms : null,
+    warnings: Array.isArray(raw.warnings) ? raw.warnings.map(String) : [],
+  };
+}
+
+export async function addDocumentFollowUp(
+  id: string,
+  payload: AddDocumentFollowUpInput
+): Promise<OpenItem> {
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/documents/${encodeURIComponent(id)}/add-follow-up`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  const itemObj = (raw.open_item ?? raw.item ?? raw) as Record<string, unknown>;
+  return normalizeOpenItem(itemObj);
+}
+
+export async function deleteDocument(id: string): Promise<void> {
+  await requestJson<unknown>(`/api/documents/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
 }

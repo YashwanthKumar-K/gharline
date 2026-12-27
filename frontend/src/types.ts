@@ -298,3 +298,80 @@ export interface ApplyDebriefResponse {
   added_memories: MemorySnippet[];
   last_call_at: string | null;
 }
+
+/* ============================================================
+   Layer 4 — Bill / Notice Explainer (Document AI + Plain Summary)
+   ============================================================ */
+export type DocKind =
+  | "electricity"
+  | "water"
+  | "bank"
+  | "hospital"
+  | "prescription"
+  | "other";
+
+export type DocumentStatus =
+  | "uploaded"
+  | "processing"
+  | "completed"
+  | "partially_completed"
+  | "failed"
+  | "rejected";
+
+export interface DocumentExtractedFields {
+  issuer: string | null;
+  amount_inr: string | null;
+  due_date: string | null;
+  account_ref: string | null;
+  actions: string[];
+  red_flags: string[];
+  summary_title: string | null;
+}
+
+export interface DocumentRecord {
+  id: string;
+  profile_id: string | null;
+  language_code: string | null;
+  doc_kind: DocKind;
+  original_filename: string;
+  file_sha256: string;
+  provider_job_id: string | null;
+  job_status: DocumentStatus;
+  page_count: number;
+  raw_ocr_text: string | null;
+  explanation_en: string | null;
+  explanation_local: string | null;
+  explanation_te: string | null;
+  extracted_fields: DocumentExtractedFields;
+  doc_ai_model: string | null;
+  translation_model: string | null;
+  tts_model: string | null;
+  tts_speaker: string | null;
+  audio_url: string | null;
+  disclaimer_text: string;
+  cache_hit: boolean;
+  is_sample: boolean;
+  error_message: string | null;
+  explanation_error: string | null;
+  poll_error: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface DocumentReadAloudResponse {
+  document: DocumentRecord;
+  audio_url: string;
+  cache_hit: boolean;
+  model_label: string;
+  speaker?: string;
+  estimated_inr: number | null;
+  latency_ms: number | null;
+  warnings: string[];
+}
+
+export interface AddDocumentFollowUpInput {
+  profile_id?: string | null;
+  title_en?: string;
+  title_local?: string | null;
+  due_hint?: string | null;
+}

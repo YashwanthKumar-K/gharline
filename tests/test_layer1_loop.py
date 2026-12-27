@@ -66,7 +66,7 @@ def test_health_profiles_and_speakers_labels(
     assert health.status_code == 200
     h = health.json()
     assert h["status"] == "ok"
-    assert h["db_schema_version"] == 3
+    assert h["db_schema_version"] == 4
     assert h["api_key_configured"] is True
     assert h["tts_provider"] == "public"
     assert h["tts_model_label"] == "bulbul:v4-flash"
