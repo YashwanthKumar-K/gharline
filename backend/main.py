@@ -20,6 +20,7 @@ from backend.routes.health import router as health_router
 from backend.routes.profiles import router as profiles_router
 from backend.routes.recordings import get_calls_dir
 from backend.routes.recordings import router as recordings_router
+from backend.routes.reminders import router as reminders_router
 from backend.sarvam.llm import LLMOutputError
 
 logger = logging.getLogger("gharline")
@@ -36,8 +37,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="GharLine API",
-    version="0.4.0",
-    description="Multilingual family call prep, read-aloud call cards, profiles, memory, consented diarized call recordings, bill/notice explainer, and debriefs.",
+    version="0.5.0",
+    description="Multilingual family call prep, read-aloud call cards, profiles, memory, consented diarized call recordings, bill/notice explainer, debriefs, and honest .ics reminders.",
     lifespan=lifespan,
 )
 
@@ -108,3 +109,4 @@ app.include_router(profiles_router)
 app.include_router(core_loop_router)
 app.include_router(recordings_router)
 app.include_router(documents_router)
+app.include_router(reminders_router)

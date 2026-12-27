@@ -11,7 +11,7 @@ from typing import Iterator
 from backend.config import REPO_ROOT, get_settings
 
 DEFAULT_PROFILE_ID = "00000000-0000-4000-8000-000000000001"
-CURRENT_SCHEMA_VERSION = 4
+CURRENT_SCHEMA_VERSION = 5
 
 
 def utc_now_iso() -> str:
@@ -273,6 +273,34 @@ def _apply_v4(conn: sqlite3.Connection) -> None:
     )
 
 
+_V5_DDL = """
+CREATE TABLE IF NOT EXISTS reminders (
+    id                TEXT PRIMARY KEY,
+    profile_id        TEXT NOT NULL REFERENCES family_profiles(id) ON DELETE CASCADE,
+    title             TEXT NOT NULL,
+    scheduled_at_iso  TEXT NOT NULL,
+    timezone          TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+    recurrence        TEXT NOT NULL CHECK (recurrence IN ('once', 'weekly')) DEFAULT 'weekly',
+    channel_pref      TEXT NOT NULL CHECK (channel_pref IN ('ics_calendar', 'in_app_notice')) DEFAULT 'ics_calendar',
+    notes             TEXT NOT NULL DEFAULT '',
+    is_active         INTEGER NOT NULL DEFAULT 1,
+    last_notified_at  TEXT,
+    created_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reminders_profile
+    ON reminders(profile_id, is_active, scheduled_at_iso ASC);
+"""
+
+
+def _apply_v5(conn: sqlite3.Connection) -> None:
+    conn.executescript(_V5_DDL)
+    now = utc_now_iso()
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+        (5, now),
+    )
+
+
 def _seed_default_profile(conn: sqlite3.Connection) -> None:
     row = conn.execute("SELECT id FROM family_profiles LIMIT 1").fetchone()
     if row is not None:
@@ -329,6 +357,9 @@ def init_db(db_path: Path | str | None = None) -> int:
             conn.commit()
         if version < 4:
             _apply_v4(conn)
+            conn.commit()
+        if version < 5:
+            _apply_v5(conn)
             conn.commit()
         _seed_default_profile(conn)
         conn.commit()

@@ -9,6 +9,7 @@ import type {
   CallRecordingDetail,
   CallRecordingStatus,
   CreateProfileInput,
+  CreateReminderInput,
   Debrief,
   DebriefCreateResponse,
   DocKind,
@@ -25,12 +26,16 @@ import type {
   OpenItem,
   ProposedNewOpenItem,
   ReadAloudResponse,
+  ReminderChannelPref,
+  ReminderRecord,
+  ReminderRecurrence,
   SpeakerOption,
   SpeakersResponse,
   TelemetryPillarBreakdown,
   TelemetrySummary,
   TranscriptSegment,
   UpdateProfileInput,
+  UpdateReminderInput,
   VoiceNote,
   VoiceNoteCreateResponse,
 } from "./types";
@@ -1288,4 +1293,100 @@ export async function deleteDocument(id: string): Promise<void> {
   await requestJson<unknown>(`/api/documents/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
+}
+
+/* ============================================================
+   Layer 5 — Honest Call Reminders & RFC 5545 .ics Export
+   ============================================================ */
+function normalizeReminderRecurrence(value: unknown): ReminderRecurrence {
+  return String(value ?? "weekly").toLowerCase() === "once" ? "once" : "weekly";
+}
+
+function normalizeReminderChannelPref(value: unknown): ReminderChannelPref {
+  return String(value ?? "ics_calendar").toLowerCase() === "in_app_notice"
+    ? "in_app_notice"
+    : "ics_calendar";
+}
+
+function normalizeReminder(raw: Record<string, unknown>): ReminderRecord {
+  const rec = (raw.reminder ?? raw) as Record<string, unknown>;
+  return {
+    id: String(rec.id ?? ""),
+    profile_id: String(rec.profile_id ?? ""),
+    display_name: toOptionalString(rec.display_name ?? rec.profile_name),
+    language_code: toOptionalString(rec.language_code),
+    title: String(rec.title ?? ""),
+    scheduled_at_iso: String(rec.scheduled_at_iso ?? ""),
+    next_occurrence_iso: toOptionalString(rec.next_occurrence_iso),
+    timezone: String(rec.timezone ?? "Asia/Kolkata"),
+    recurrence: normalizeReminderRecurrence(rec.recurrence),
+    channel_pref: normalizeReminderChannelPref(rec.channel_pref),
+    notes: typeof rec.notes === "string" ? rec.notes : "",
+    is_active: rec.is_active === undefined ? true : Boolean(rec.is_active),
+    last_notified_at: toOptionalString(rec.last_notified_at),
+    created_at: String(rec.created_at ?? ""),
+  };
+}
+
+export async function listReminders(
+  profileId?: string
+): Promise<ReminderRecord[]> {
+  const url = profileId
+    ? `/api/reminders?profile_id=${encodeURIComponent(profileId)}`
+    : "/api/reminders";
+  const data = await requestJson<unknown>(url);
+  const items = Array.isArray(data)
+    ? data
+    : Array.isArray((data as { reminders?: unknown[] }).reminders)
+      ? (data as { reminders: unknown[] }).reminders
+      : [];
+  return items.map((item) =>
+    normalizeReminder(item as Record<string, unknown>)
+  );
+}
+
+export async function createReminder(
+  payload: CreateReminderInput
+): Promise<ReminderRecord> {
+  const raw = await requestJson<Record<string, unknown>>("/api/reminders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return normalizeReminder(raw);
+}
+
+export async function updateReminder(
+  id: string,
+  payload: UpdateReminderInput
+): Promise<ReminderRecord> {
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/reminders/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  return normalizeReminder(raw);
+}
+
+export async function deleteReminder(id: string): Promise<void> {
+  await requestJson<unknown>(`/api/reminders/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export function getReminderIcsUrl(id: string): string {
+  return `/api/reminders/${encodeURIComponent(id)}/calendar.ics`;
+}
+
+export async function markReminderNotified(
+  id: string
+): Promise<ReminderRecord> {
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/reminders/${encodeURIComponent(id)}/mark-notified`,
+    { method: "POST" }
+  );
+  return normalizeReminder(raw);
 }

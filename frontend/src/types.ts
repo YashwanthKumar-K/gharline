@@ -375,3 +375,47 @@ export interface AddDocumentFollowUpInput {
   title_local?: string | null;
   due_hint?: string | null;
 }
+
+/* ============================================================
+   Layer 5 — Installable Web App & Honest Call Reminders
+   ============================================================ */
+export type ReminderRecurrence = "once" | "weekly";
+export type ReminderChannelPref = "ics_calendar" | "in_app_notice";
+
+export interface ReminderRecord {
+  id: string;
+  profile_id: string;
+  display_name: string | null;
+  language_code: string | null;
+  title: string;
+  scheduled_at_iso: string;
+  next_occurrence_iso: string | null;
+  timezone: string;
+  recurrence: ReminderRecurrence;
+  channel_pref: ReminderChannelPref;
+  notes: string;
+  is_active: boolean;
+  last_notified_at: string | null;
+  created_at: string;
+}
+
+export interface CreateReminderInput {
+  profile_id: string;
+  title: string;
+  scheduled_at_iso: string;
+  timezone?: string;
+  recurrence: ReminderRecurrence;
+  channel_pref: ReminderChannelPref;
+  notes?: string;
+}
+
+export interface UpdateReminderInput {
+  title?: string;
+  scheduled_at_iso?: string;
+  timezone?: string;
+  recurrence?: ReminderRecurrence;
+  channel_pref?: ReminderChannelPref;
+  notes?: string;
+  is_active?: boolean;
+  last_notified_at?: string | null;
+}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AudioLines, FileText, Moon, PhoneCall, Plus, Sun, Users } from "lucide-react";
+import { AudioLines, Bell, FileText, Moon, PhoneCall, Plus, Sun, Users } from "lucide-react";
 import {
   ApiError,
   fetchLanguages,
@@ -21,8 +21,9 @@ import { CallsView } from "./views/CallsView";
 import { DocsView } from "./views/DocsView";
 import { HomeView } from "./views/HomeView";
 import { ProfilesView } from "./views/ProfilesView";
+import { RemindersView } from "./views/RemindersView";
 
-type PrimaryView = "desk" | "family" | "calls" | "bills";
+type PrimaryView = "desk" | "family" | "calls" | "bills" | "reminders";
 type ThemePref = "auto" | "light" | "dark";
 
 function resolveTheme(pref: ThemePref): "light" | "dark" {
@@ -80,6 +81,20 @@ export function App() {
   const [bootLoading, setBootLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [apiKeyMissing, setApiKeyMissing] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
 
   const refreshTelemetry = useCallback(async () => {
     setTelemetryLoading(true);
@@ -296,6 +311,16 @@ export function App() {
                 <FileText size={18} strokeWidth={2.25} aria-hidden="true" />
                 <span>Bills</span>
               </button>
+
+              <button
+                type="button"
+                aria-current={activeView === "reminders" ? "page" : undefined}
+                onClick={() => setActiveView("reminders")}
+                className={`header-nav-item${activeView === "reminders" ? " header-nav-item-active" : ""}`}
+              >
+                <Bell size={18} strokeWidth={2.25} aria-hidden="true" />
+                <span>Reminders</span>
+              </button>
             </nav>
           </div>
 
@@ -356,6 +381,14 @@ export function App() {
       </header>
 
       <main id="main-content" className="app-content">
+        {!isOnline ? (
+          <div className="app-banner-gap">
+            <Banner tone="warning" title="You are offline">
+              Saved app shell is available, and API actions will pause until you reconnect.
+            </Banner>
+          </div>
+        ) : null}
+
         {apiKeyMissing ? (
           <div className="app-banner-gap">
             <Banner tone="warning" title="API key not configured">
@@ -413,6 +446,15 @@ export function App() {
                 onOpenFamily={handleOpenAddFirstMember}
                 onDataChanged={handleDeskDataChanged}
               />
+            ) : activeView === "reminders" ? (
+              <RemindersView
+                activeProfile={activeProfile}
+                profiles={profiles}
+                languages={languages}
+                isOnline={isOnline}
+                onSelectProfile={(id) => setActiveProfileId(id)}
+                onOpenFamily={handleOpenAddFirstMember}
+              />
             ) : !activeProfile ? (
               <section className="stack-4 app-status-measure">
                 <h1 className="type-headline-large m0">Call desk</h1>
@@ -451,15 +493,18 @@ export function App() {
         <button
           type="button"
           className="bottom-nav-link"
+          aria-label="Call desk"
           aria-current={activeView === "desk" ? "page" : undefined}
           onClick={() => setActiveView("desk")}
         >
           <PhoneCall size={20} strokeWidth={2.25} aria-hidden="true" />
-          <span>Call desk</span>
+          <span className="bottom-nav-label-full" aria-hidden="true">Call desk</span>
+          <span className="bottom-nav-label-short" aria-hidden="true">Desk</span>
         </button>
         <button
           type="button"
           className="bottom-nav-link"
+          aria-label="Family"
           aria-current={activeView === "family" ? "page" : undefined}
           onClick={() => setActiveView("family")}
         >
@@ -469,6 +514,7 @@ export function App() {
         <button
           type="button"
           className="bottom-nav-link"
+          aria-label="Calls"
           aria-current={activeView === "calls" ? "page" : undefined}
           onClick={() => setActiveView("calls")}
         >
@@ -478,11 +524,23 @@ export function App() {
         <button
           type="button"
           className="bottom-nav-link"
+          aria-label="Bills"
           aria-current={activeView === "bills" ? "page" : undefined}
           onClick={() => setActiveView("bills")}
         >
           <FileText size={20} strokeWidth={2.25} aria-hidden="true" />
           <span>Bills</span>
+        </button>
+        <button
+          type="button"
+          className="bottom-nav-link"
+          aria-label="Reminders"
+          aria-current={activeView === "reminders" ? "page" : undefined}
+          onClick={() => setActiveView("reminders")}
+        >
+          <Bell size={20} strokeWidth={2.25} aria-hidden="true" />
+          <span className="bottom-nav-label-full" aria-hidden="true">Reminders</span>
+          <span className="bottom-nav-label-short" aria-hidden="true">Alerts</span>
         </button>
       </nav>
     </div>
