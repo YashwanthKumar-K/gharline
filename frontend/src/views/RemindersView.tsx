@@ -65,6 +65,27 @@ const NOTIFY_CHECK_INTERVAL_MS = 30000;
 const WEEKLY_DUE_WINDOW_MS = 10 * 60 * 1000;
 const WEEKLY_COOLDOWN_MS = 60 * 60 * 1000;
 
+const PLATFORM_CAPABILITIES = [
+  {
+    platform: "Chrome / Edge desktop",
+    install: "Install prompt",
+    offlineAlarm: "Via .ics import",
+    inAppNotice: "Open tab only",
+  },
+  {
+    platform: "Android Chrome",
+    install: "Install prompt",
+    offlineAlarm: "Via .ics import",
+    inAppNotice: "Open tab only",
+  },
+  {
+    platform: "iOS Safari",
+    install: "Share, Add to Home Screen",
+    offlineAlarm: "Via .ics import",
+    inAppNotice: "Limited while Home Screen app is open",
+  },
+] as const;
+
 function readNotificationState(): NotificationState {
   if (typeof window === "undefined" || !("Notification" in window)) {
     return "unsupported";
@@ -655,40 +676,58 @@ export function RemindersView({
               </li>
             </ul>
 
-            <div className="rem-table-wrap">
-              <table className="rem-matrix-table">
-                <caption className="sr-only">
-                  Reminder and install capabilities by platform
-                </caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Platform</th>
-                    <th scope="col">Install</th>
-                    <th scope="col">Offline alarm</th>
-                    <th scope="col">In-app notice</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <th scope="row">Chrome / Edge desktop</th>
-                    <td>Install prompt</td>
-                    <td>Via .ics import</td>
-                    <td>Open tab only</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">Android Chrome</th>
-                    <td>Install prompt</td>
-                    <td>Via .ics import</td>
-                    <td>Open tab only</td>
-                  </tr>
-                  <tr>
-                    <th scope="row">iOS Safari</th>
-                    <td>Share, Add to Home Screen</td>
-                    <td>Via .ics import</td>
-                    <td>Limited while Home Screen app is open</td>
-                  </tr>
-                </tbody>
-              </table>
+            <div className="rem-table-desktop">
+              <div className="rem-table-wrap">
+                <table className="rem-matrix-table">
+                  <caption className="sr-only">
+                    Reminder and install capabilities by platform
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Platform</th>
+                      <th scope="col">Install</th>
+                      <th scope="col">Offline alarm</th>
+                      <th scope="col">In-app notice</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {PLATFORM_CAPABILITIES.map((row) => (
+                      <tr key={row.platform}>
+                        <th scope="row">{row.platform}</th>
+                        <td>{row.install}</td>
+                        <td>{row.offlineAlarm}</td>
+                        <td>{row.inAppNotice}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="rem-cards-mobile">
+              {PLATFORM_CAPABILITIES.map((row) => (
+                <article key={row.platform} className="rem-mobile-card">
+                  <h3 className="rem-mobile-card-title">{row.platform}</h3>
+                  <dl className="m0">
+                    <div className="rem-mobile-card-row">
+                      <dt className="rem-mobile-card-label">Install</dt>
+                      <dd className="rem-mobile-card-value m0">{row.install}</dd>
+                    </div>
+                    <div className="rem-mobile-card-row">
+                      <dt className="rem-mobile-card-label">Offline alarm</dt>
+                      <dd className="rem-mobile-card-value m0">
+                        {row.offlineAlarm}
+                      </dd>
+                    </div>
+                    <div className="rem-mobile-card-row">
+                      <dt className="rem-mobile-card-label">In-app notice</dt>
+                      <dd className="rem-mobile-card-value m0">
+                        {row.inAppNotice}
+                      </dd>
+                    </div>
+                  </dl>
+                </article>
+              ))}
             </div>
           </div>
         </div>

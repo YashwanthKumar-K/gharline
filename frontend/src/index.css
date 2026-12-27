@@ -314,6 +314,8 @@ html {
   caret-color: var(--color-link-text);
   scrollbar-color: var(--color-border-strong) transparent;
   scrollbar-width: thin;
+  overflow-x: clip;
+  scroll-padding-bottom: calc(88px + env(safe-area-inset-bottom));
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -326,6 +328,7 @@ body {
   font-size: 1rem;
   line-height: 1.5;
   overflow-x: clip;
+  overscroll-behavior-y: contain;
   min-height: 100dvh;
 }
 
@@ -344,6 +347,22 @@ select,
 textarea {
   font: inherit;
   color: inherit;
+}
+
+button,
+a,
+select,
+input,
+summary,
+[role="button"],
+[role="radio"] {
+  touch-action: manipulation;
+}
+
+input,
+textarea,
+select {
+  scroll-margin-bottom: calc(88px + env(safe-area-inset-bottom));
 }
 
 :focus-visible {
@@ -590,6 +609,9 @@ input[lang]:not([lang^="en"]) {
   display: flex;
   flex-direction: column;
   min-height: 100dvh;
+  min-width: 0;
+  overflow-x: clip;
+  overscroll-behavior-y: contain;
   background-color: var(--color-surface);
 }
 
@@ -1723,6 +1745,8 @@ input[lang]:not([lang^="en"]) {
   border-radius: var(--radius-sm);
   border: var(--border-width) solid var(--color-border);
   box-shadow: none;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .pb-banner-info {
@@ -1752,6 +1776,14 @@ input[lang]:not([lang^="en"]) {
 .pb-banner-body {
   flex: 1 1 auto;
   min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.pb-banner-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .pb-banner-title {
@@ -3389,8 +3421,12 @@ input[lang]:not([lang^="en"]) {
   cursor: pointer;
 }
 
-.docs-filename {
+.docs-filename,
+.docs-wrap-anywhere {
+  min-width: 0;
+  max-width: 100%;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .docs-history-meta {
@@ -4127,4 +4163,380 @@ input[lang]:not([lang^="en"]) {
 
 .monthly-stat-next {
   justify-content: flex-end;
+}
+
+/* ============================================================
+   Mobile-Only Upgrade (<640px) — Desktop >=640px Unchanged
+   ============================================================ */
+.rem-table-desktop {
+  display: block;
+}
+
+.rem-cards-mobile {
+  display: none;
+}
+
+.mobile-record-fab {
+  display: none;
+}
+
+.calls-checkbox-hit,
+.calls-consent-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--size-control-md);
+  cursor: pointer;
+}
+
+@media (max-width: 639px) {
+  /* Mobile-only colour tokens: Warm Paper (Light) + Pale Amber warning */
+  :root {
+    --size-header: 3.5rem;
+    --size-topbar: 3.5rem;
+    --color-surface: #FFFBF2;
+    --color-surface-subtle: #F3E9D2;
+    --color-surface-elevated: #FFFFFF;
+    --color-btn-white-hover: #F3E9D2;
+    --color-warning-bg: #FFF1CC;
+    --color-warning-fg: #C92A10;
+    --color-warning-border: #C92A10;
+  }
+
+  /* Mobile-only Dark tokens: Desaturated Deep Indigo shell + Marigold + Dark Amber warning */
+  :root[data-theme="dark"] {
+    --color-surface: #120E24;
+    --color-surface-elevated: #1C1636;
+    --color-surface-subtle: #1C1636;
+    --color-shell: #1A33A8;
+    --color-shell-hover: #142887;
+    --color-shell-active: #0F1F6B;
+    --color-cobalt: #1A33A8;
+    --color-cobalt-hover: #142887;
+    --color-cobalt-deep: #0F1F6B;
+    --color-call-card: #1A33A8;
+    --color-marigold: #F5A800;
+    --color-marigold-hover: #DB9600;
+    --color-on-marigold: #120E24;
+    --color-focus-ring: #F5A800;
+    --color-focus-ring-on-shell: #F5A800;
+    --color-warning-bg: #33260A;
+    --color-warning-fg: #FF826B;
+    --color-warning-border: #F5A800;
+  }
+
+  .pb-banner-warning,
+  .pb-call-warning {
+    background-color: var(--color-warning-bg);
+    color: var(--color-warning-fg);
+    border-color: var(--color-warning-border);
+  }
+
+  /* Compact 56px mobile header + safe-area insets */
+  .app-header {
+    height: calc(var(--size-header) + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .app-header-inner {
+    padding: var(--space-0) max(var(--space-2), env(safe-area-inset-right)) 6px max(var(--space-2), env(safe-area-inset-left));
+    gap: var(--space-2);
+  }
+
+  .pb-header-kolam-border {
+    height: 6px;
+  }
+
+  /* Safe-area bottom nav & page content clearance (for bottom nav + FAB) */
+  .app-bottom-nav {
+    padding: var(--space-2) max(var(--space-2), env(safe-area-inset-right)) calc(var(--space-2) + env(safe-area-inset-bottom)) max(var(--space-2), env(safe-area-inset-left));
+    gap: var(--space-1);
+  }
+
+  .app-content {
+    padding: var(--space-3) max(var(--space-4), env(safe-area-inset-right)) calc(var(--size-bottom-nav) + env(safe-area-inset-bottom) + var(--space-20)) max(var(--space-4), env(safe-area-inset-left));
+  }
+
+  /* Compact person banner so Record button sits above fold at 360x800 & 390x844 */
+  .pb-person-banner {
+    min-height: auto;
+    padding: var(--space-3) var(--space-4);
+    gap: var(--space-2);
+  }
+
+  .pb-person-banner-left {
+    padding-right: 0;
+    gap: var(--space-3);
+    width: 100%;
+  }
+
+  .pb-person-banner .monogram-lg {
+    width: var(--size-avatar-md);
+    height: var(--size-avatar-md);
+    font-size: 1rem;
+  }
+
+  .pb-person-sign {
+    font-size: 1.75rem;
+    line-height: 1.15;
+  }
+
+  .pb-person-native {
+    font-size: 1.125rem;
+    line-height: 1.35;
+  }
+
+  .pb-person-meta {
+    margin-top: var(--space-1);
+    column-gap: var(--space-3);
+    row-gap: var(--space-1);
+  }
+
+  .pb-kolam-banner-slot {
+    width: 112px;
+    height: 100%;
+  }
+
+  .pb-kolam-banner-svg {
+    width: 168px;
+    height: 168px;
+    right: -40px;
+    margin-top: -84px;
+  }
+
+  /* Pill gaps >=8px (remove 1px active shift that squeezed gaps to 7px) */
+  .pb-member-switcher,
+  .calls-profile-strip,
+  .docs-profile-strip {
+    gap: var(--space-2);
+  }
+
+  .pb-profile-tab[aria-pressed="true"] {
+    transform: none;
+  }
+
+  /* Horizontal snap-scroll chip strip with peek (<640px only) */
+  .mobile-chip-strip {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scroll-padding-inline: var(--space-2);
+    gap: var(--space-3);
+    padding: var(--space-1) var(--space-6) var(--space-2) var(--space-1);
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .mobile-chip-strip::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mobile-chip-strip > * {
+    flex: 0 0 auto;
+    scroll-snap-align: start;
+  }
+
+  /* Sticky 56x56px Rani Pink quick-Record FAB (<640px only) */
+  .mobile-record-fab {
+    position: fixed;
+    right: max(var(--space-4), env(safe-area-inset-right));
+    bottom: calc(var(--size-bottom-nav) + env(safe-area-inset-bottom) + var(--space-4));
+    width: 56px;
+    height: 56px;
+    padding: 0;
+    border-radius: var(--radius-full);
+    background-color: var(--color-rani);
+    color: var(--color-on-rani);
+    border: var(--border-width) solid var(--color-border-strong);
+    box-shadow: var(--shadow-btn-hero);
+    z-index: 40;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .mobile-record-fab:active {
+    background-color: var(--color-rani-pressed);
+    transform: translate(2px, 2px);
+    box-shadow: var(--shadow-btn-hero-active);
+  }
+
+  .mobile-record-fab:focus-visible {
+    outline: 3px solid var(--color-focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* Note textarea placeholder never clips on 320-360px */
+  .pb-capture-block .m3-textarea,
+  #note-input {
+    min-height: 112px;
+    line-height: 1.5;
+    padding: var(--space-4);
+  }
+
+  /* Bills / Docs 320px blowout protection */
+  .docs-card-header,
+  .docs-summary-title-col,
+  .docs-card-body,
+  .docs-history-row,
+  .docs-history-select,
+  .docs-filename,
+  .docs-wrap-anywhere {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .docs-fields-table {
+    table-layout: fixed;
+  }
+
+  /* Calls checkbox hit target >=48px & spacing before destructive buttons */
+  .calls-check-row,
+  .calls-checkbox-hit,
+  .calls-consent-label {
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    cursor: pointer;
+  }
+
+  .calls-delete-btn,
+  .docs-delete-btn,
+  .rem-delete-btn {
+    margin-inline-start: var(--space-1);
+  }
+
+  /* Reminders platform table -> stacked cards <640px */
+  .rem-table-desktop {
+    display: none;
+  }
+
+  .rem-cards-mobile {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+  }
+
+  .rem-mobile-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-4);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background-color: var(--color-surface-subtle);
+    min-width: 0;
+  }
+
+  .rem-mobile-card-title {
+    margin: var(--space-0);
+    font-size: 1rem;
+    line-height: 1.4;
+    font-weight: 700;
+    color: var(--color-text);
+  }
+
+  .rem-mobile-card-row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--color-border);
+    min-width: 0;
+  }
+
+  .rem-mobile-card-label {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    font-weight: 700;
+    color: var(--color-on-surface-muted);
+  }
+
+  .rem-mobile-card-value {
+    font-size: 0.875rem;
+    line-height: 1.45;
+    color: var(--color-text);
+    overflow-wrap: anywhere;
+  }
+
+  /* MonthlySummaryCard 2x2 & WeeklyKolamHeatmap 4x3 on <640px */
+  .monthly-summary-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
+  .heatmap-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+}
+
+@media (max-width: 639px) and (prefers-color-scheme: dark) {
+  :root[data-theme="auto"] {
+    --color-surface: #120E24;
+    --color-surface-elevated: #1C1636;
+    --color-surface-subtle: #1C1636;
+    --color-shell: #1A33A8;
+    --color-shell-hover: #142887;
+    --color-shell-active: #0F1F6B;
+    --color-cobalt: #1A33A8;
+    --color-cobalt-hover: #142887;
+    --color-cobalt-deep: #0F1F6B;
+    --color-call-card: #1A33A8;
+    --color-marigold: #F5A800;
+    --color-marigold-hover: #DB9600;
+    --color-on-marigold: #120E24;
+    --color-focus-ring: #F5A800;
+    --color-focus-ring-on-shell: #F5A800;
+    --color-warning-bg: #33260A;
+    --color-warning-fg: #FF826B;
+    --color-warning-border: #F5A800;
+  }
+}
+
+@media (max-width: 399px) {
+  .pb-btn,
+  .m3-btn {
+    white-space: normal;
+    text-align: center;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 380px) {
+  .app-content {
+    padding-inline: max(var(--space-2), env(safe-area-inset-left)) max(var(--space-2), env(safe-area-inset-right));
+  }
+
+  .pb-capture-block,
+  .pb-block-body,
+  .pb-moments-block,
+  .pb-call-card,
+  .calls-card-body,
+  .docs-card-body,
+  .rem-card-body,
+  .profile-detail-well,
+  .monthly-summary-card,
+  .weekly-heatmap,
+  .empty-state-box,
+  .pwa-install-card {
+    padding: var(--space-4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-record-fab:active {
+    transform: none !important;
+  }
 }

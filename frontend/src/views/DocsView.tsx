@@ -905,7 +905,10 @@ export function DocsView({
         </Banner>
 
         {profiles.length > 0 ? (
-          <div className="docs-profile-strip" aria-label="Target language member">
+          <div
+            className="docs-profile-strip mobile-chip-strip"
+            aria-label="Target language member"
+          >
             {profiles.length > 1 ? (
               profiles.map((member, index) => {
                 const selected = member.id === activeProfile?.id;
@@ -1014,7 +1017,7 @@ export function DocsView({
             </div>
           </div>
 
-          <p className="type-body-small m0 muted">
+          <p className="type-body-small m0 muted docs-wrap-anywhere min-w-0">
             Accepted formats: PDF, PNG, JPG, TIFF, DOCX (max 20 MB).
             {selectedFile
               ? ` Selected: ${selectedFile.name} (${formatBytes(selectedFile.size)}).`
@@ -1106,7 +1109,7 @@ export function DocsView({
               tone={uploadNotice.tone}
               onDismiss={() => setUploadNotice(null)}
             >
-              {uploadNotice.text}
+              <span className="docs-wrap-anywhere">{uploadNotice.text}</span>
             </Banner>
           ) : null}
         </form>
@@ -1142,7 +1145,7 @@ export function DocsView({
         <div className="docs-card-body stack-4">
           {listError ? (
             <Banner tone="error" title="Could not load documents">
-              {listError}
+              <span className="docs-wrap-anywhere">{listError}</span>
             </Banner>
           ) : null}
 
@@ -1165,15 +1168,15 @@ export function DocsView({
                 return (
                   <li
                     key={doc.id}
-                    className={`docs-history-row${isSelected ? " docs-history-row-selected" : ""}`}
+                    className={`docs-history-row min-w-0${isSelected ? " docs-history-row-selected" : ""}`}
                   >
                     <button
                       type="button"
-                      className="docs-history-select"
+                      className="docs-history-select min-w-0"
                       aria-current={isSelected ? "true" : undefined}
                       onClick={() => setSelectedId(doc.id)}
                     >
-                      <span className="type-title-small docs-filename">
+                      <span className="type-title-small docs-filename docs-wrap-anywhere min-w-0">
                         {doc.original_filename}
                       </span>
                       <span className="docs-history-meta">
@@ -1228,7 +1231,7 @@ export function DocsView({
       {/* Asymmetric Side-by-Side Explainer */}
       {detailError ? (
         <Banner tone="error" title="Could not open document">
-          {detailError}
+          <span className="docs-wrap-anywhere">{detailError}</span>
         </Banner>
       ) : null}
 
@@ -1236,7 +1239,7 @@ export function DocsView({
         <div className="skeleton-block skeleton-card" aria-busy="true" />
       ) : selectedDoc ? (
         <section
-          className="stack-4"
+          className="stack-4 min-w-0"
           aria-label={`Explainer for ${selectedDoc.original_filename}`}
         >
           {/* Mobile (<840px) segmented pane switcher */}
@@ -1299,33 +1302,39 @@ export function DocsView({
 
                 {selectedDoc.poll_error ? (
                   <Banner tone="warning" title="Status check delayed">
-                    {selectedDoc.poll_error}
+                    <span className="docs-wrap-anywhere">
+                      {selectedDoc.poll_error}
+                    </span>
                   </Banner>
                 ) : null}
 
                 {selectedDoc.explanation_error ? (
                   <Banner tone="error" title="Plain explanation failed">
-                    {selectedDoc.explanation_error} Raw OCR text is still preserved on the left.
+                    <span className="docs-wrap-anywhere">
+                      {selectedDoc.explanation_error} Raw OCR text is still preserved on the left.
+                    </span>
                   </Banner>
                 ) : null}
 
                 {isPollingStatus(selectedDoc.job_status) ? (
-                  <div className="docs-pending-box">
+                  <div className="docs-pending-box min-w-0">
                     <Loader2
                       size={20}
                       strokeWidth={2.25}
                       className="spinner"
                       aria-hidden="true"
                     />
-                    <span className="type-body-medium">
+                    <span className="type-body-medium docs-wrap-anywhere min-w-0">
                       Reading text from {selectedDoc.original_filename}. Checking status every 4 seconds...
                     </span>
                   </div>
                 ) : selectedDoc.job_status === "failed" ||
                   selectedDoc.job_status === "rejected" ? (
                   <Banner tone="error" title="Document parsing failed">
-                    {selectedDoc.error_message ||
-                      "Document AI could not parse this file. Try a clearer image or PDF."}
+                    <span className="docs-wrap-anywhere">
+                      {selectedDoc.error_message ||
+                        "Document AI could not parse this file. Try a clearer image or PDF."}
+                    </span>
                   </Banner>
                 ) : selectedDoc.raw_ocr_text ? (
                   <pre className="docs-ocr-pre mono-data">
@@ -1345,15 +1354,18 @@ export function DocsView({
               aria-labelledby="docs-summary-heading"
             >
               <div className="docs-card-header docs-card-header-cobalt">
-                <div className="docs-summary-title-col">
-                  <h2 id="docs-summary-heading" className="type-headline-small m0">
+                <div className="docs-summary-title-col min-w-0">
+                  <h2
+                    id="docs-summary-heading"
+                    className="type-headline-small m0 docs-wrap-anywhere min-w-0"
+                  >
                     {selectedDoc.extracted_fields.summary_title ||
                       selectedDoc.extracted_fields.issuer ||
                       selectedDoc.original_filename}
                   </h2>
                   {selectedDoc.extracted_fields.issuer &&
                   selectedDoc.extracted_fields.summary_title ? (
-                    <span className="docs-cobalt-subtitle">
+                    <span className="docs-cobalt-subtitle docs-wrap-anywhere min-w-0">
                       {selectedDoc.extracted_fields.issuer}
                     </span>
                   ) : null}
@@ -1377,27 +1389,31 @@ export function DocsView({
               <div className="docs-card-body stack-6">
                 {selectedDoc.explanation_error ? (
                   <Banner tone="error" title="Plain explanation failed">
-                    {selectedDoc.explanation_error} Raw OCR text is still preserved on the left.
+                    <span className="docs-wrap-anywhere">
+                      {selectedDoc.explanation_error} Raw OCR text is still preserved on the left.
+                    </span>
                   </Banner>
                 ) : null}
 
                 {isPollingStatus(selectedDoc.job_status) ? (
-                  <div className="docs-pending-box">
+                  <div className="docs-pending-box min-w-0">
                     <Loader2
                       size={20}
                       strokeWidth={2.25}
                       className="spinner"
                       aria-hidden="true"
                     />
-                    <span className="type-body-medium">
+                    <span className="type-body-medium docs-wrap-anywhere min-w-0">
                       Preparing a plain {docLangName} explanation once parsing finishes...
                     </span>
                   </div>
                 ) : selectedDoc.job_status === "failed" ||
                   selectedDoc.job_status === "rejected" ? (
                   <Banner tone="error" title="Explanation unavailable">
-                    {selectedDoc.error_message ||
-                      "Parsing did not succeed. Delete this row and upload a clearer scan or PDF."}
+                    <span className="docs-wrap-anywhere">
+                      {selectedDoc.error_message ||
+                        "Parsing did not succeed. Delete this row and upload a clearer scan or PDF."}
+                    </span>
                   </Banner>
                 ) : (
                   <>
@@ -1409,7 +1425,9 @@ export function DocsView({
                           {selectedDoc.extracted_fields.issuer ? (
                             <tr>
                               <th scope="row">Issuer</th>
-                              <td>{selectedDoc.extracted_fields.issuer}</td>
+                              <td className="docs-wrap-anywhere">
+                                {selectedDoc.extracted_fields.issuer}
+                              </td>
                             </tr>
                           ) : null}
                           <tr>
@@ -1435,7 +1453,7 @@ export function DocsView({
                           </tr>
                           <tr>
                             <th scope="row">Actions</th>
-                            <td>
+                            <td className="docs-wrap-anywhere">
                               {selectedDoc.extracted_fields.actions.length >
                               0 ? (
                                 <ul className="docs-cell-list">
@@ -1468,7 +1486,9 @@ export function DocsView({
                                           aria-hidden="true"
                                           className="docs-redflag-icon"
                                         />
-                                        <span>{flag}</span>
+                                        <span className="docs-wrap-anywhere min-w-0">
+                                          {flag}
+                                        </span>
                                       </li>
                                     )
                                   )}
@@ -1603,7 +1623,9 @@ export function DocsView({
                             tone={audioNotice.tone}
                             onDismiss={() => setAudioNotice(null)}
                           >
-                            {audioNotice.text}
+                            <span className="docs-wrap-anywhere">
+                              {audioNotice.text}
+                            </span>
                           </Banner>
                         ) : null}
 
@@ -1665,7 +1687,9 @@ export function DocsView({
                             tone={followUpNotice.tone}
                             onDismiss={() => setFollowUpNotice(null)}
                           >
-                            {followUpNotice.text}
+                            <span className="docs-wrap-anywhere">
+                              {followUpNotice.text}
+                            </span>
                           </Banner>
                         ) : null}
                       </div>
@@ -1704,10 +1728,14 @@ export function DocsView({
             <h2 id={deleteModalTitleId} className="type-headline-small m0">
               Delete document?
             </h2>
-            <p className="type-body-medium m0 muted prose-measure">
+            <p className="type-body-medium m0 muted prose-measure docs-wrap-anywhere">
               This removes {pendingDelete.original_filename}, its extracted OCR text, explanation, uploaded file, and any cached read-aloud audio.
             </p>
-            {deleteError ? <Banner tone="error">{deleteError}</Banner> : null}
+            {deleteError ? (
+              <Banner tone="error">
+                <span className="docs-wrap-anywhere">{deleteError}</span>
+              </Banner>
+            ) : null}
             <div className="docs-action-row">
               <button
                 ref={deleteCancelBtnRef}

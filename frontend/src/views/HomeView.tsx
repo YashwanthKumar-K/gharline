@@ -804,6 +804,45 @@ export function HomeView({
   const [bannerSwitchSeq, setBannerSwitchSeq] = useState(0);
   const prevProfileIdRef = useRef(profile.id);
   const micLevelRef = useRef<number>(0);
+  const heroRecordWrapRef = useRef<HTMLDivElement | null>(null);
+  const [heroRecordInView, setHeroRecordInView] = useState(true);
+
+  useEffect(() => {
+    const el = heroRecordWrapRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setHeroRecordInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) {
+          setHeroRecordInView(entry.isIntersecting);
+        }
+      },
+      { threshold: 0.1 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [profile.id]);
+
+  const handleJumpToRecord = useCallback(() => {
+    const wrap = heroRecordWrapRef.current;
+    const recordBtn = wrap?.querySelector<HTMLButtonElement>(
+      '.pb-record-hero, button[aria-label^="Stop recording"]'
+    );
+    const target = recordBtn ?? wrap;
+    if (!target) return;
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView({
+      behavior: reduced ? "auto" : "smooth",
+      block: "center",
+    });
+    recordBtn?.focus({ preventScroll: true });
+  }, []);
 
   // Track member switches for banner kolam redraw & reset recording state
   useEffect(() => {
@@ -838,6 +877,7 @@ export function HomeView({
   const activeSwatchIdx = getMemberSwatchIndex(activeProfileIndex);
   const bannerKolamMode = isRecordingNote ? "recording" : bannerBaseMode;
   const bannerDrawKey = `${profile.id}-${bannerSwitchSeq}`;
+  const showMobileRecordFab = !loadingData && !noteBusy && !heroRecordInView;
 
   return (
     <div className="stack-6">
@@ -925,13 +965,9 @@ export function HomeView({
         {profiles.length > 1 ? (
           <nav
             aria-label="Switch active family member"
-            className="pb-member-switcher"
+            className="pb-member-switcher mobile-chip-strip"
             style={{
-              display: "flex",
-              flexWrap: "wrap",
               alignItems: "center",
-              gap: "var(--space-2)",
-              flexShrink: 0,
             }}
           >
             {profiles.map((person, index) => {
@@ -999,18 +1035,20 @@ export function HomeView({
               </p>
             </div>
 
-            <VoiceRecorder
-              variant="hero"
-              idleLabel="Record voice note"
-              uploadLabel="Upload clip"
-              languageHint={languageHint}
-              busy={noteBusy}
-              busyLabel="Transcribing note…"
-              maxSeconds={30}
-              onAudioReady={handleAudioNoteReady}
-              onRecordingChange={handleRecordingChange}
-              onMicLevel={handleMicLevel}
-            />
+            <div ref={heroRecordWrapRef}>
+              <VoiceRecorder
+                variant="hero"
+                idleLabel="Record voice note"
+                uploadLabel="Upload clip"
+                languageHint={languageHint}
+                busy={noteBusy}
+                busyLabel="Transcribing note…"
+                maxSeconds={30}
+                onAudioReady={handleAudioNoteReady}
+                onRecordingChange={handleRecordingChange}
+                onMicLevel={handleMicLevel}
+              />
+            </div>
 
             <form
               onSubmit={handleSaveTextNote}
@@ -1038,12 +1076,11 @@ export function HomeView({
                   value={noteText}
                   onChange={(e) => setNoteText(e.target.value)}
                   disabled={noteBusy}
-                  rows={2}
+                  rows={3}
                   style={{
                     resize: "none",
                     fontSize: "1rem",
                     flex: "1 1 16rem",
-                    minHeight: "5rem",
                   }}
                 />
                 <button
@@ -1778,6 +1815,17 @@ export function HomeView({
             profileName={profile.display_name}
           />
         </div>
+      ) : null}
+
+      {showMobileRecordFab ? (
+        <button
+          type="button"
+          className="mobile-record-fab"
+          aria-label="Jump to record voice note"
+          onClick={handleJumpToRecord}
+        >
+          <Mic size={24} strokeWidth={2.25} aria-hidden="true" />
+        </button>
       ) : null}
     </div>
   );

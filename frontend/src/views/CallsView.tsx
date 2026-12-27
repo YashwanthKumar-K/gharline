@@ -1142,7 +1142,10 @@ export function CallsView({
           </p>
         </div>
 
-        <div className="calls-profile-strip" aria-label="Active family member">
+        <div
+          className="calls-profile-strip mobile-chip-strip"
+          aria-label="Active family member"
+        >
           {profiles.length > 1 ? (
             profiles.map((member, index) => {
               const selected = member.id === activeProfile.id;
@@ -1269,7 +1272,10 @@ export function CallsView({
             Browser recording captures local microphone or speakerphone audio only. No silent or phone-line interception.
           </p>
 
-          <label htmlFor={consentCheckId} className="calls-check-row">
+          <label
+            htmlFor={consentCheckId}
+            className="calls-check-row calls-checkbox-hit"
+          >
             <input
               id={consentCheckId}
               type="checkbox"
@@ -1320,7 +1326,10 @@ export function CallsView({
             </div>
           </div>
 
-          <label htmlFor={deleteAudioCheckId} className="calls-check-row">
+          <label
+            htmlFor={deleteAudioCheckId}
+            className="calls-check-row calls-checkbox-hit"
+          >
             <input
               id={deleteAudioCheckId}
               type="checkbox"
@@ -1969,7 +1978,7 @@ export function CallsView({
                                     selectedResolvedIds.includes(itemId);
                                   return (
                                     <li key={itemId} className="hairline-row">
-                                      <label className="calls-check-row">
+                                      <label className="calls-check-row calls-checkbox-hit">
                                         <input
                                           type="checkbox"
                                           className="calls-checkbox"
@@ -2023,7 +2032,7 @@ export function CallsView({
                                     key={`${item.title_en}-${idx}`}
                                     className="hairline-row"
                                   >
-                                    <label className="calls-check-row">
+                                    <label className="calls-check-row calls-checkbox-hit">
                                       <input
                                         type="checkbox"
                                         className="calls-checkbox"
@@ -2088,7 +2097,7 @@ export function CallsView({
                                     key={`${mem}-${idx}`}
                                     className="hairline-row"
                                   >
-                                    <label className="calls-check-row">
+                                    <label className="calls-check-row calls-checkbox-hit">
                                       <input
                                         type="checkbox"
                                         className="calls-checkbox"
