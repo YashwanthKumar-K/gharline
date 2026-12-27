@@ -10,6 +10,8 @@ from pathlib import Path
 
 MAX_REST_STT_SECONDS = 30.0
 MAX_REST_STT_BYTES = 10_000_000
+MAX_CALL_AUDIO_SECONDS = 7200.0
+MAX_CALL_AUDIO_BYTES = 250_000_000
 
 SUPPORTED_AUDIO_EXTENSIONS: frozenset[str] = frozenset(
     {".wav", ".mp3", ".aac", ".ogg", ".opus", ".flac", ".mp4", ".m4a", ".webm"}
@@ -168,3 +170,93 @@ def normalize_to_wav_16k(src_path: Path, dst_path: Path | None = None) -> Path:
             "Could not decode the uploaded audio file. Try recording again or uploading a WAV/MP3 clip."
         )
     return target
+
+
+def prepare_call_audio_wav(
+    input_path: Path,
+    output_path: Path | None = None,
+    *,
+    max_seconds: float = MAX_CALL_AUDIO_SECONDS,
+) -> tuple[Path, float | None]:
+    """Transcode a consented call recording (up to 2 hours) to 16 kHz mono PCM WAV.
+
+    Always produces a true WAV file to work around the `sarvamai 0.1.52` sync
+    `SpeechToTextJob.upload_files` bug that hardcodes `Content-Type: audio/wav`.
+    """
+    ext = input_path.suffix.lower()
+    if ext not in SUPPORTED_AUDIO_EXTENSIONS:
+        allowed = ", ".join(sorted(SUPPORTED_AUDIO_EXTENSIONS))
+        raise MediaValidationError(
+            f"Unsupported audio format '{ext or 'unknown'}'. Allowed formats: {allowed}."
+        )
+    if not input_path.is_file():
+        raise MediaValidationError("Uploaded audio file is missing.")
+
+    size_bytes = input_path.stat().st_size
+    if size_bytes == 0:
+        raise MediaValidationError("Uploaded audio file is empty.")
+    if size_bytes > MAX_CALL_AUDIO_BYTES:
+        raise MediaValidationError(
+            "Call recording exceeds the 250 MB upload limit. Please compress or split it."
+        )
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise MediaValidationError(
+            "ffmpeg is required on the server to convert call audio into 16 kHz mono WAV."
+        )
+
+    target = output_path if output_path is not None else input_path.with_suffix(".call16k.wav")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(input_path),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-sample_fmt",
+            "s16",
+            "-f",
+            "wav",
+            str(target),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    if proc.returncode != 0 or not target.is_file() or target.stat().st_size == 0:
+        try:
+            if target.is_file():
+                target.unlink()
+        except OSError:
+            pass
+        raise MediaValidationError(
+            "Could not decode the uploaded call audio. Please upload a valid WAV, MP3, M4A, MP4, OGG, Opus, FLAC, AAC, or WebM recording."
+        )
+
+    duration = probe_audio_duration(target)
+    if duration is not None and duration <= 0:
+        try:
+            target.unlink()
+        except OSError:
+            pass
+        raise MediaValidationError("Uploaded audio file contains no playable duration.")
+    if duration is not None and duration > max_seconds:
+        try:
+            target.unlink()
+        except OSError:
+            pass
+        raise MediaValidationError(
+            f"Call audio is {duration / 60.0:.1f} minutes long, exceeding the "
+            f"{int(max_seconds // 60)}-minute Batch STT limit."
+        )
+    return target, duration

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Moon, PhoneCall, Plus, Sun, Users } from "lucide-react";
+import { AudioLines, Moon, PhoneCall, Plus, Sun, Users } from "lucide-react";
 import {
   ApiError,
   fetchLanguages,
@@ -17,10 +17,11 @@ import type {
   SpeakerOption,
   TelemetrySummary,
 } from "./types";
+import { CallsView } from "./views/CallsView";
 import { HomeView } from "./views/HomeView";
 import { ProfilesView } from "./views/ProfilesView";
 
-type PrimaryView = "desk" | "family";
+type PrimaryView = "desk" | "family" | "calls";
 type ThemePref = "auto" | "light" | "dark";
 
 function resolveTheme(pref: ThemePref): "light" | "dark" {
@@ -247,7 +248,7 @@ export function App() {
       <header className="app-header">
         <div className="app-header-inner">
           <div className="header-left">
-            <div className="header-brand">
+            <div className="header-brand" aria-label="GharLine">
               <span aria-hidden="true" className="shell-brand-badge">
                 <PhoneCall size={20} strokeWidth={2.25} />
               </span>
@@ -273,6 +274,16 @@ export function App() {
               >
                 <Users size={18} strokeWidth={2.25} aria-hidden="true" />
                 <span>Family</span>
+              </button>
+
+              <button
+                type="button"
+                aria-current={activeView === "calls" ? "page" : undefined}
+                onClick={() => setActiveView("calls")}
+                className={`header-nav-item${activeView === "calls" ? " header-nav-item-active" : ""}`}
+              >
+                <AudioLines size={18} strokeWidth={2.25} aria-hidden="true" />
+                <span>Calls</span>
               </button>
             </nav>
           </div>
@@ -373,6 +384,15 @@ export function App() {
                 }}
                 onProfilesChanged={refreshProfiles}
               />
+            ) : activeView === "calls" ? (
+              <CallsView
+                activeProfile={activeProfile}
+                profiles={profiles}
+                languages={languages}
+                onSelectProfile={(id) => setActiveProfileId(id)}
+                onOpenFamily={handleOpenAddFirstMember}
+                onDataChanged={handleDeskDataChanged}
+              />
             ) : !activeProfile ? (
               <section className="stack-4 app-status-measure">
                 <h1 className="type-headline-large m0">Call desk</h1>
@@ -425,6 +445,15 @@ export function App() {
         >
           <Users size={20} strokeWidth={2.25} aria-hidden="true" />
           <span>Family</span>
+        </button>
+        <button
+          type="button"
+          className="bottom-nav-link"
+          aria-current={activeView === "calls" ? "page" : undefined}
+          onClick={() => setActiveView("calls")}
+        >
+          <AudioLines size={20} strokeWidth={2.25} aria-hidden="true" />
+          <span>Calls</span>
         </button>
       </nav>
     </div>

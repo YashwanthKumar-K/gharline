@@ -11,7 +11,7 @@ from typing import Iterator
 from backend.config import REPO_ROOT, get_settings
 
 DEFAULT_PROFILE_ID = "00000000-0000-4000-8000-000000000001"
-CURRENT_SCHEMA_VERSION = 2
+CURRENT_SCHEMA_VERSION = 3
 
 
 def utc_now_iso() -> str:
@@ -160,6 +160,44 @@ def _apply_v1(conn: sqlite3.Connection) -> None:
     )
 
 
+_V3_DDL = """
+CREATE TABLE IF NOT EXISTS call_recordings (
+    id                     TEXT PRIMARY KEY,
+    profile_id             TEXT NOT NULL REFERENCES family_profiles(id) ON DELETE CASCADE,
+    consent_confirmed      INTEGER NOT NULL CHECK (consent_confirmed = 1),
+    consent_confirmed_at   TEXT NOT NULL,
+    consent_note           TEXT NOT NULL DEFAULT '',
+    delete_audio_after     INTEGER NOT NULL DEFAULT 1,
+    audio_path             TEXT,
+    audio_deleted_at       TEXT,
+    duration_sec           REAL,
+    num_speakers_hint      INTEGER,
+    provider_job_id        TEXT,
+    job_status             TEXT NOT NULL CHECK (job_status IN ('uploaded', 'submitted', 'processing', 'completed', 'partially_completed', 'failed')) DEFAULT 'uploaded',
+    error_message          TEXT,
+    stt_model              TEXT,
+    speaker_labels_json    TEXT NOT NULL DEFAULT '{}',
+    is_sample              INTEGER NOT NULL DEFAULT 0,
+    created_at             TEXT NOT NULL,
+    completed_at           TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_call_recordings_profile
+    ON call_recordings(profile_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS transcript_segments (
+    id                 TEXT PRIMARY KEY,
+    call_recording_id  TEXT NOT NULL REFERENCES call_recordings(id) ON DELETE CASCADE,
+    segment_index      INTEGER NOT NULL,
+    speaker_raw_id     TEXT NOT NULL,
+    start_sec          REAL,
+    end_sec            REAL,
+    text               TEXT NOT NULL,
+    language_code      TEXT,
+    UNIQUE(call_recording_id, segment_index)
+);
+"""
+
+
 def _apply_v2(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_family_profiles_name ON family_profiles(display_name);"
@@ -168,6 +206,26 @@ def _apply_v2(conn: sqlite3.Connection) -> None:
     conn.execute(
         "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
         (2, now),
+    )
+
+
+def _apply_v3(conn: sqlite3.Connection) -> None:
+    conn.executescript(_V3_DDL)
+    debrief_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(debriefs)").fetchall()
+    }
+    if "call_recording_id" not in debrief_cols:
+        conn.execute(
+            "ALTER TABLE debriefs ADD COLUMN call_recording_id TEXT "
+            "REFERENCES call_recordings(id) ON DELETE SET NULL;"
+        )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_debriefs_recording ON debriefs(call_recording_id);"
+    )
+    now = utc_now_iso()
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+        (3, now),
     )
 
 
@@ -221,6 +279,9 @@ def init_db(db_path: Path | str | None = None) -> int:
             conn.commit()
         if version < 2:
             _apply_v2(conn)
+            conn.commit()
+        if version < 3:
+            _apply_v3(conn)
             conn.commit()
         _seed_default_profile(conn)
         conn.commit()

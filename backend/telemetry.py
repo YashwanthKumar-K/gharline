@@ -13,6 +13,7 @@ CREDIT_BUDGET_INR = 1000.0
 
 # Primary PAYG rates (INR, excl. GST) from docs.sarvam.ai
 STT_REST_RATE_PER_MIN = 0.49
+STT_BATCH_DIARIZED_RATE_PER_MIN = 0.59
 LLM_INPUT_RATE_PER_1M = 10.00
 LLM_CACHED_INPUT_RATE_PER_1M = 0.25
 LLM_OUTPUT_RATE_PER_1M = 25.00
@@ -24,6 +25,12 @@ def estimate_stt_inr(duration_sec: float | None) -> float:
     if duration_sec is None or duration_sec <= 0:
         return 0.0
     return round((duration_sec / 60.0) * STT_REST_RATE_PER_MIN, 6)
+
+
+def estimate_stt_diarized_inr(duration_sec: float | None) -> float:
+    if duration_sec is None or duration_sec <= 0:
+        return 0.0
+    return round((duration_sec / 60.0) * STT_BATCH_DIARIZED_RATE_PER_MIN, 6)
 
 
 def estimate_llm_inr(

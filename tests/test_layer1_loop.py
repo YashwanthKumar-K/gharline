@@ -66,7 +66,7 @@ def test_health_profiles_and_speakers_labels(
     assert health.status_code == 200
     h = health.json()
     assert h["status"] == "ok"
-    assert h["db_schema_version"] == 2
+    assert h["db_schema_version"] == 3
     assert h["api_key_configured"] is True
     assert h["tts_provider"] == "public"
     assert h["tts_model_label"] == "bulbul:v4-flash"
@@ -178,7 +178,7 @@ def test_parse_debrief_uses_plain_text_prompt_and_recovers_from_echoed_keys(
                 {
                     "summary_en": "Confirmed BP medicine stock.",
                     "summary_te": "బీపీ మందులు ఉన్నాయని నిర్ధారించుకున్నాము.",
-                    "resolved_item_ids": ["item-1"],
+                    "resolved_item_ids": ["ITEM-1"],
                     "new_open_items": [
                         {
                             "title_en": "Share train time on Friday",

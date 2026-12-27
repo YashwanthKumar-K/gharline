@@ -98,12 +98,12 @@ def test_v1_to_v2_migration_is_idempotent_and_preserves_amma(tmp_path: Path) -> 
     finally:
         conn.close()
 
-    assert init_db(db_file) == 2
-    assert init_db(db_file) == 2
+    assert init_db(db_file) == 3
+    assert init_db(db_file) == 3
 
     conn = connect_db(db_file)
     try:
-        assert get_schema_version(conn) == 2
+        assert get_schema_version(conn) == 3
         indexes = {
             row[0]
             for row in conn.execute(
@@ -115,7 +115,7 @@ def test_v1_to_v2_migration_is_idempotent_and_preserves_amma(tmp_path: Path) -> 
             row[0]
             for row in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
         ]
-        assert versions == [1, 2]
+        assert versions == [1, 2, 3]
         amma = conn.execute(
             "SELECT * FROM family_profiles WHERE id = ?", (DEFAULT_PROFILE_ID,)
         ).fetchone()

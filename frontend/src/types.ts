@@ -202,3 +202,99 @@ export interface TelemetrySummary {
   by_pillar: TelemetryPillarBreakdown[];
   recent_events: TelemetryEvent[];
 }
+
+/* ============================================================
+   Layer 3 — Consented Call Recordings, Diarization & Draft Auto-Debrief
+   ============================================================ */
+export type CallRecordingStatus =
+  | "uploaded"
+  | "submitted"
+  | "processing"
+  | "completed"
+  | "partially_completed"
+  | "failed";
+
+export interface TranscriptSegment {
+  id: string;
+  call_recording_id: string;
+  segment_index: number;
+  speaker_raw_id: string;
+  start_sec: number | null;
+  end_sec: number | null;
+  text: string;
+  language_code: string | null;
+}
+
+export interface ProposedNewOpenItem {
+  title_en: string;
+  title_local: string | null;
+  title_te: string | null;
+  item_kind: ItemKind;
+  due_hint: string | null;
+}
+
+export interface AutoDebriefDraft {
+  id: string;
+  profile_id: string;
+  call_recording_id: string | null;
+  source: "manual_text" | "manual_voice" | "auto_diarized" | string;
+  status: "draft" | "applied" | "discarded" | string;
+  raw_notes: string;
+  summary_en: string;
+  summary_local: string | null;
+  summary_te: string | null;
+  resolved_item_ids: string[];
+  new_items: ProposedNewOpenItem[];
+  new_memories: string[];
+  created_at: string;
+  applied_at: string | null;
+}
+
+export interface CallRecording {
+  id: string;
+  profile_id: string;
+  consent_confirmed: boolean;
+  consent_confirmed_at: string;
+  consent_note: string;
+  delete_audio_after: boolean;
+  audio_deleted: boolean;
+  audio_deleted_at: string | null;
+  duration_sec: number | null;
+  num_speakers_hint: number | null;
+  provider_job_id: string | null;
+  job_status: CallRecordingStatus;
+  error_message: string | null;
+  debrief_error: string | null;
+  stt_model: string | null;
+  speaker_labels: Record<string, string>;
+  segment_count: number;
+  speaker_count: number;
+  debrief_id: string | null;
+  debrief_status: string | null;
+  is_sample: boolean;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface CallRecordingDetail extends CallRecording {
+  segments: TranscriptSegment[];
+  debrief: AutoDebriefDraft | null;
+  poll_error: string | null;
+}
+
+export interface ApplyDebriefInput {
+  summary_en?: string;
+  summary_local?: string | null;
+  resolved_item_ids?: string[];
+  new_items?: ProposedNewOpenItem[];
+  new_memories?: string[];
+}
+
+export interface ApplyDebriefResponse {
+  debrief: AutoDebriefDraft;
+  already_applied: boolean;
+  resolved_item_ids: string[];
+  created_items: OpenItem[];
+  added_memories: MemorySnippet[];
+  last_call_at: string | null;
+}

@@ -54,6 +54,14 @@ class DebriefParseResult(BaseModel):
     new_open_items: list[ExtractedOpenItem] = Field(default_factory=list)
 
 
+class AutoDebriefResult(BaseModel):
+    summary_en: str = Field(min_length=1, max_length=1000)
+    summary_te: str = Field(min_length=1, max_length=1400)
+    resolved_item_ids: list[str] = Field(default_factory=list)
+    new_open_items: list[ExtractedOpenItem] = Field(default_factory=list)
+    new_memories: list[str] = Field(default_factory=list)
+
+
 _NULLABLE_STRING = {"anyOf": [{"type": "string"}, {"type": "null"}]}
 
 _OPEN_ITEM_SCHEMA: dict[str, Any] = {
@@ -114,6 +122,25 @@ _DEBRIEF_SCHEMA: dict[str, Any] = {
         "new_open_items": {"type": "array", "items": _OPEN_ITEM_SCHEMA},
     },
     "required": ["summary_en", "summary_te", "resolved_item_ids", "new_open_items"],
+    "additionalProperties": False,
+}
+
+_AUTO_DEBRIEF_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "summary_en": {"type": "string"},
+        "summary_te": {"type": "string"},
+        "resolved_item_ids": {"type": "array", "items": {"type": "string"}},
+        "new_open_items": {"type": "array", "items": _OPEN_ITEM_SCHEMA},
+        "new_memories": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": [
+        "summary_en",
+        "summary_te",
+        "resolved_item_ids",
+        "new_open_items",
+        "new_memories",
+    ],
     "additionalProperties": False,
 }
 
@@ -315,6 +342,37 @@ def _extract_memory_texts(profile: dict[str, Any]) -> list[str]:
     return out
 
 
+def _assign_item_aliases(
+    open_items: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """Replace DB IDs (e.g. 36-char UUIDv4) with short LLM-safe aliases (`ITEM-1`, ...)."""
+    aliased_items: list[dict[str, Any]] = []
+    alias_to_real_id: dict[str, str] = {}
+    for idx, item in enumerate(open_items, start=1):
+        alias = f"ITEM-{idx}"
+        real_id = str(item.get("id") or "").strip()
+        if real_id:
+            alias_to_real_id[alias] = real_id
+        aliased_items.append({**item, "id": alias})
+    return aliased_items, alias_to_real_id
+
+
+def _remap_item_aliases(
+    raw_ids: list[str] | None,
+    alias_to_real_id: dict[str, str],
+) -> list[str]:
+    """Map returned `ITEM-N` aliases back to real DB IDs, dropping unknown/mangled values."""
+    if not raw_ids:
+        return []
+    mapped: list[str] = []
+    for candidate in raw_ids:
+        key = str(candidate or "").strip().upper()
+        real_id = alias_to_real_id.get(key)
+        if real_id and real_id not in mapped:
+            mapped.append(real_id)
+    return mapped
+
+
 def _format_open_items_text(open_items: list[dict[str, Any]]) -> str:
     if not open_items:
         return "(none)"
@@ -482,13 +540,14 @@ def generate_call_card(
         if last_call_at
         else "Last call recorded at: none logged yet"
     )
+    aliased_items, alias_to_real_id = _assign_item_aliases(open_items)
     user_prompt = (
         f"Family member: {name} ({relationship})\n"
         f"Target language: {lang['name']} ({lang['native_name']}, {lang['code']})\n"
         f"Tone preference: {tone_pref}\n"
         f"{last_call_line}\n\n"
         f"Saved family memory notes:\n{memory_block}\n\n"
-        f"Active open items:\n{_format_open_items_text(open_items)}\n\n"
+        f"Active open items:\n{_format_open_items_text(aliased_items)}\n\n"
         f"Recent moments:\n{moments_block}"
     )
 
@@ -503,7 +562,11 @@ def generate_call_card(
         temperature=0.45,
         usage_out=usage_out,
     )
-    return result.model_dump()
+    data = result.model_dump()
+    for opener in data.get("openers") or []:
+        raw_oid = str(opener.get("open_item_id") or "").strip().upper()
+        opener["open_item_id"] = alias_to_real_id.get(raw_oid) if raw_oid else None
+    return data
 
 
 def parse_debrief(
@@ -545,7 +608,7 @@ def parse_debrief(
     example_json = (
         '{"summary_en":"1-2 sentence English summary",'
         f'"summary_te":"{local_sum_ph}",'
-        '"resolved_item_ids":["matching-item-id"],'
+        '"resolved_item_ids":["ITEM-1"],'
         f'"new_open_items":[{{"title_en":"follow-up","title_te":"{local_item_ph}","item_kind":"follow_up","due_hint":"Next Sunday"}}]}}'
     )
     system_prompt = (
@@ -557,7 +620,7 @@ def parse_debrief(
         "Rules:\n"
         "- summary_en: concise 1-2 sentence English summary of the call.\n"
         f"{summary_local_rule}\n"
-        "- resolved_item_ids: ONLY include exact `id` values from the open items list that the debrief clearly confirms "
+        "- resolved_item_ids: ONLY include exact `id` labels (for example 'ITEM-1') from the open items list that the debrief clearly confirms "
         "were discussed, answered, or completed. Do NOT invent IDs or guess.\n"
         f"- new_open_items: 0 to 5 genuinely new follow-ups, updates, questions, or document checks mentioned "
         f"for the next call (title_en, {item_local_rule}, item_kind, due_hint or null).\n"
@@ -565,9 +628,10 @@ def parse_debrief(
         "Do NOT repeat the input fields.\n"
         f"Exact output format example: {example_json}"
     )
+    aliased_items, alias_to_real_id = _assign_item_aliases(open_items)
     user_prompt = (
         f"Family member: {name} ({relationship}), target language: {lang['name']} ({lang['code']})\n\n"
-        f"Existing open items:\n{_format_open_items_text(open_items)}\n\n"
+        f"Existing open items:\n{_format_open_items_text(aliased_items)}\n\n"
         f"Post-call debrief note:\n{debrief_text.strip()}"
     )
 
@@ -582,4 +646,176 @@ def parse_debrief(
         temperature=0.3,
         usage_out=usage_out,
     )
-    return result.model_dump()
+    data = result.model_dump()
+    data["resolved_item_ids"] = _remap_item_aliases(
+        data.get("resolved_item_ids"), alias_to_real_id
+    )
+    return data
+
+
+def _format_mmss(seconds: float | None) -> str:
+    if seconds is None:
+        return ""
+    total = max(0, int(round(seconds)))
+    mins, secs = divmod(total, 60)
+    return f"{mins:02d}:{secs:02d}"
+
+
+def format_diarized_transcript_text(
+    segments: list[dict[str, Any]],
+    speaker_labels: dict[str, str] | None = None,
+) -> str:
+    """Format ordered transcript segments as plain-text labeled dialogue."""
+    labels = speaker_labels or {}
+    lines: list[str] = []
+    for seg in segments:
+        raw_id = str(seg.get("speaker_raw_id") or "0").strip() or "0"
+        speaker_name = str(labels.get(raw_id) or "").strip()
+        if not speaker_name:
+            speaker_name = (
+                f"Speaker {int(raw_id) + 1}" if raw_id.isdigit() else f"Speaker {raw_id}"
+            )
+        text = str(seg.get("text") or "").strip()
+        if not text:
+            continue
+        start_s = _format_mmss(seg.get("start_sec"))
+        end_s = _format_mmss(seg.get("end_sec"))
+        if start_s and end_s:
+            stamp = f"[{start_s}-{end_s}] "
+        elif start_s:
+            stamp = f"[{start_s}] "
+        else:
+            stamp = ""
+        lines.append(f"{stamp}{speaker_name}: {text}")
+    return "\n".join(lines)
+
+
+def generate_auto_debrief(
+    segments: list[dict[str, Any]],
+    speaker_labels: dict[str, str] | None,
+    open_items: list[dict[str, Any]],
+    profile: dict[str, Any],
+    *,
+    usage_out: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Generate a draft post-call debrief from a speaker-separated transcript."""
+    transcript_text = format_diarized_transcript_text(segments, speaker_labels)
+    if not transcript_text:
+        raise ValueError("Cannot generate an auto-debrief from an empty transcript.")
+
+    prof = profile or {}
+    name = prof.get("display_name") or "Family member"
+    relationship = prof.get("relationship") or "Family member"
+    tone_pref = prof.get("tone_pref") or "warm_respectful"
+    memories = _extract_memory_texts(prof)
+    lang = _language_context(prof)
+
+    if lang["code"] == "en-IN":
+        summary_local_rule = (
+            "- summary_te: concise 2-3 sentence warm Indian English summary "
+            "(for schema compatibility this JSON key stores the profile's target language)."
+        )
+        item_local_rule = (
+            "title_te in warm Indian English (for schema compatibility) or null"
+        )
+        local_sum_ph = "short English call summary"
+        local_item_ph = "short English follow-up"
+    else:
+        summary_local_rule = (
+            f"- summary_te: concise 2-3 sentence natural spoken {lang['name']} ({lang['native_name']}) summary "
+            f"in {lang['script_name']} script (for schema compatibility this JSON key stores {lang['name']} text, "
+            "NOT Telugu unless the target language is te-IN)."
+        )
+        item_local_rule = (
+            f"title_te in {lang['name']} ({lang['script_name']} script, NOT Telugu unless te-IN) or null"
+        )
+        local_sum_ph = f"short {lang['name']} summary in {lang['script_name']} script"
+        local_item_ph = f"short {lang['name']} phrase in {lang['script_name']} script"
+
+    example_json = (
+        '{"summary_en":"2 sentence English summary of what was discussed",'
+        f'"summary_te":"{local_sum_ph}",'
+        '"resolved_item_ids":["ITEM-1"],'
+        f'"new_open_items":[{{"title_en":"follow-up","title_te":"{local_item_ph}","item_kind":"follow_up","due_hint":"Next Sunday"}}],'
+        '"new_memories":["Short durable fact to remember about this family member"]}'
+    )
+    system_prompt = (
+        f"You review a consented, speaker-separated phone call transcript involving a student and {name} "
+        f"({relationship}) and propose a calm draft debrief for the student to review before saving.\n"
+        f"Target language: {lang['name']} ({lang['native_name']}, {lang['code']}).\n"
+        f"{_tone_instruction(tone_pref)}\n"
+        f"{lang['tone_note']}\n"
+        "Rules:\n"
+        "- summary_en: concise 1-3 sentence English summary strictly grounded in the transcript.\n"
+        f"{summary_local_rule}\n"
+        "- resolved_item_ids: ONLY include exact `id` labels (for example 'ITEM-1') from the existing open items list that the "
+        "conversation clearly shows were discussed, answered, or completed. Never guess or invent IDs.\n"
+        f"- new_open_items: 0 to 6 concrete new follow-ups, updates, questions, or document checks mentioned "
+        f"for future calls (title_en, {item_local_rule}, item_kind, due_hint or null).\n"
+        "- new_memories: 0 to 4 short durable personal facts worth remembering (do NOT duplicate already saved "
+        "memories, and write each memory in concise plain English <=160 chars).\n"
+        "- Output ONLY the JSON object with keys summary_en, summary_te, resolved_item_ids, new_open_items, "
+        "new_memories. Do NOT echo the input transcript.\n"
+        f"Exact output format example: {example_json}"
+    )
+
+    aliased_items, alias_to_real_id = _assign_item_aliases(open_items)
+    memory_block = (
+        "\n".join(f"- {m}" for m in memories[:15]) if memories else "(none)"
+    )
+    user_prompt = (
+        f"Family member: {name} ({relationship}), target language: {lang['name']} ({lang['code']})\n\n"
+        f"Already saved memory notes:\n{memory_block}\n\n"
+        f"Existing open items:\n{_format_open_items_text(aliased_items)}\n\n"
+        f"Speaker-separated transcript:\n{transcript_text}"
+    )
+
+    result = _call_structured_json(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        schema_name="generate_auto_debrief",
+        json_schema=_AUTO_DEBRIEF_SCHEMA,
+        model_cls=AutoDebriefResult,
+        example_json=example_json,
+        max_tokens=DEFAULT_MAX_TOKENS,
+        temperature=0.3,
+        usage_out=usage_out,
+    )
+    raw = result.model_dump()
+    local_summary = (raw.get("summary_te") or "").strip()
+    new_items: list[dict[str, Any]] = []
+    for item in raw.get("new_open_items") or []:
+        local_title = (item.get("title_te") or "").strip() or None
+        new_items.append(
+            {
+                "title_en": str(item.get("title_en") or "").strip(),
+                "title_te": local_title,
+                "title_local": local_title,
+                "item_kind": item.get("item_kind") or "follow_up",
+                "due_hint": (str(item.get("due_hint")).strip() if item.get("due_hint") else None),
+            }
+        )
+
+    cleaned_memories: list[str] = []
+    seen_mem: set[str] = set()
+    for m in raw.get("new_memories") or []:
+        txt = str(m or "").strip()
+        if not txt or len(txt) > 300:
+            continue
+        key = txt.lower()
+        if key not in seen_mem:
+            seen_mem.add(key)
+            cleaned_memories.append(txt)
+        if len(cleaned_memories) >= 6:
+            break
+
+    return {
+        "summary_en": str(raw.get("summary_en") or "").strip(),
+        "summary_te": local_summary,
+        "summary_local": local_summary,
+        "resolved_item_ids": _remap_item_aliases(
+            raw.get("resolved_item_ids"), alias_to_real_id
+        ),
+        "new_open_items": new_items,
+        "new_memories": cleaned_memories,
+    }

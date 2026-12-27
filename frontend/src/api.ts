@@ -1,6 +1,12 @@
 import type {
+  ApplyDebriefInput,
+  ApplyDebriefResponse,
+  AutoDebriefDraft,
   CallCard,
   CallCardOpener,
+  CallRecording,
+  CallRecordingDetail,
+  CallRecordingStatus,
   CreateProfileInput,
   Debrief,
   DebriefCreateResponse,
@@ -11,11 +17,13 @@ import type {
   LanguageInfo,
   MemorySnippet,
   OpenItem,
+  ProposedNewOpenItem,
   ReadAloudResponse,
   SpeakerOption,
   SpeakersResponse,
   TelemetryPillarBreakdown,
   TelemetrySummary,
+  TranscriptSegment,
   UpdateProfileInput,
   VoiceNote,
   VoiceNoteCreateResponse,
@@ -713,4 +721,336 @@ export async function createAudioDebrief(
       ? raw.created_items.map((item) => normalizeOpenItem(item as Record<string, unknown>))
       : [],
   };
+}
+
+/* ============================================================
+   Layer 3 — Consented Call Recordings & Draft Auto-Debrief
+   ============================================================ */
+function parseJsonObject(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Ignore malformed JSON string
+    }
+  }
+  return {};
+}
+
+function normalizeSpeakerLabels(value: unknown): Record<string, string> {
+  const obj = parseJsonObject(value);
+  const result: Record<string, string> = {};
+  for (const [key, val] of Object.entries(obj)) {
+    if (typeof val === "string" && val.trim()) {
+      result[String(key)] = val.trim();
+    }
+  }
+  return result;
+}
+
+const VALID_JOB_STATUSES = new Set<CallRecordingStatus>([
+  "uploaded",
+  "submitted",
+  "processing",
+  "completed",
+  "partially_completed",
+  "failed",
+]);
+
+function normalizeJobStatus(value: unknown): CallRecordingStatus {
+  const str = String(value ?? "uploaded").toLowerCase() as CallRecordingStatus;
+  if (str === ("partiallycompleted" as CallRecordingStatus)) {
+    return "partially_completed";
+  }
+  return VALID_JOB_STATUSES.has(str) ? str : "uploaded";
+}
+
+function normalizeTranscriptSegment(raw: Record<string, unknown>): TranscriptSegment {
+  return {
+    id: String(raw.id ?? ""),
+    call_recording_id: String(raw.call_recording_id ?? ""),
+    segment_index: Number(raw.segment_index ?? 0),
+    speaker_raw_id: String(raw.speaker_raw_id ?? "0"),
+    start_sec: typeof raw.start_sec === "number" ? raw.start_sec : null,
+    end_sec: typeof raw.end_sec === "number" ? raw.end_sec : null,
+    text: String(raw.text ?? ""),
+    language_code:
+      typeof raw.language_code === "string" ? raw.language_code : null,
+  };
+}
+
+function normalizeProposedNewItem(raw: Record<string, unknown>): ProposedNewOpenItem {
+  const titleLocal =
+    typeof raw.title_local === "string"
+      ? raw.title_local
+      : typeof raw.title_te === "string"
+        ? raw.title_te
+        : null;
+  const titleTe = typeof raw.title_te === "string" ? raw.title_te : titleLocal;
+  const rawKind = String(raw.item_kind ?? "follow_up");
+  const item_kind: ItemKind =
+    rawKind === "share_update" ||
+    rawKind === "question" ||
+    rawKind === "doc_check" ||
+    rawKind === "follow_up"
+      ? rawKind
+      : "follow_up";
+  return {
+    title_en: String(raw.title_en ?? ""),
+    title_local: titleLocal,
+    title_te: titleTe,
+    item_kind,
+    due_hint: typeof raw.due_hint === "string" ? raw.due_hint : null,
+  };
+}
+
+function normalizeAutoDebriefDraft(raw: Record<string, unknown>): AutoDebriefDraft {
+  const summaryLocal =
+    typeof raw.summary_local === "string"
+      ? raw.summary_local
+      : typeof raw.summary_te === "string"
+        ? raw.summary_te
+        : null;
+  const summaryTe =
+    typeof raw.summary_te === "string" ? raw.summary_te : summaryLocal;
+  const newItemsRaw = parseJsonArray<Record<string, unknown>>(
+    raw.new_items ?? raw.new_items_json
+  );
+  const newMemoriesRaw = parseJsonArray<unknown>(
+    raw.new_memories ?? raw.new_memories_json
+  );
+  return {
+    id: String(raw.id ?? ""),
+    profile_id: String(raw.profile_id ?? ""),
+    call_recording_id:
+      typeof raw.call_recording_id === "string" ? raw.call_recording_id : null,
+    source: String(raw.source ?? "auto_diarized"),
+    status: String(raw.status ?? "draft"),
+    raw_notes: String(raw.raw_notes ?? raw.raw_input ?? ""),
+    summary_en: String(raw.summary_en ?? ""),
+    summary_local: summaryLocal,
+    summary_te: summaryTe,
+    resolved_item_ids: parseJsonArray<string>(
+      raw.resolved_item_ids ?? raw.resolved_item_ids_json
+    ).map(String),
+    new_items: newItemsRaw.map(normalizeProposedNewItem),
+    new_memories: newMemoriesRaw.map((entry) => String(entry)).filter(Boolean),
+    created_at: String(raw.created_at ?? ""),
+    applied_at: typeof raw.applied_at === "string" ? raw.applied_at : null,
+  };
+}
+
+function normalizeCallRecording(raw: Record<string, unknown>): CallRecording {
+  const audioDeletedAt =
+    typeof raw.audio_deleted_at === "string" ? raw.audio_deleted_at : null;
+  return {
+    id: String(raw.id ?? ""),
+    profile_id: String(raw.profile_id ?? ""),
+    consent_confirmed: Boolean(raw.consent_confirmed),
+    consent_confirmed_at: String(raw.consent_confirmed_at ?? ""),
+    consent_note: String(raw.consent_note ?? ""),
+    delete_audio_after:
+      raw.delete_audio_after === undefined
+        ? true
+        : Boolean(raw.delete_audio_after),
+    audio_deleted: Boolean(raw.audio_deleted ?? audioDeletedAt),
+    audio_deleted_at: audioDeletedAt,
+    duration_sec:
+      typeof raw.duration_sec === "number" ? raw.duration_sec : null,
+    num_speakers_hint:
+      typeof raw.num_speakers_hint === "number" ? raw.num_speakers_hint : null,
+    provider_job_id:
+      typeof raw.provider_job_id === "string" ? raw.provider_job_id : null,
+    job_status: normalizeJobStatus(raw.job_status),
+    error_message:
+      typeof raw.error_message === "string" ? raw.error_message : null,
+    debrief_error:
+      typeof raw.debrief_error === "string" ? raw.debrief_error : null,
+    stt_model: typeof raw.stt_model === "string" ? raw.stt_model : null,
+    speaker_labels: normalizeSpeakerLabels(
+      raw.speaker_labels ?? raw.speaker_labels_json
+    ),
+    segment_count: Number(raw.segment_count ?? 0),
+    speaker_count: Number(raw.speaker_count ?? 0),
+    debrief_id: typeof raw.debrief_id === "string" ? raw.debrief_id : null,
+    debrief_status:
+      typeof raw.debrief_status === "string" ? raw.debrief_status : null,
+    is_sample: Boolean(raw.is_sample),
+    created_at: String(raw.created_at ?? ""),
+    completed_at:
+      typeof raw.completed_at === "string" ? raw.completed_at : null,
+  };
+}
+
+function normalizeCallRecordingDetail(
+  raw: Record<string, unknown>
+): CallRecordingDetail {
+  const recObj = (raw.call_recording ?? raw.recording ?? raw) as Record<
+    string,
+    unknown
+  >;
+  const base = normalizeCallRecording(recObj);
+  const segsRaw = parseJsonArray<Record<string, unknown>>(
+    raw.segments ?? recObj.segments
+  );
+  const segments = segsRaw
+    .map(normalizeTranscriptSegment)
+    .sort((a, b) => a.segment_index - b.segment_index);
+  const debriefRaw = raw.debrief ?? recObj.debrief;
+  const debrief =
+    debriefRaw && typeof debriefRaw === "object"
+      ? normalizeAutoDebriefDraft(debriefRaw as Record<string, unknown>)
+      : null;
+  const debriefError =
+    typeof raw.debrief_error === "string"
+      ? raw.debrief_error
+      : base.debrief_error;
+  const pollError =
+    typeof raw.poll_error === "string" ? raw.poll_error : null;
+  const detectedSpeakers =
+    segments.length > 0
+      ? new Set(segments.map((s) => s.speaker_raw_id)).size
+      : base.speaker_count;
+  return {
+    ...base,
+    segment_count: segments.length || base.segment_count,
+    speaker_count: detectedSpeakers,
+    debrief_id: debrief?.id ?? base.debrief_id,
+    debrief_status: debrief?.status ?? base.debrief_status,
+    debrief_error: debriefError,
+    poll_error: pollError,
+    segments,
+    debrief,
+  };
+}
+
+export async function listCallRecordings(
+  profileId?: string
+): Promise<CallRecording[]> {
+  const url = profileId
+    ? `/api/call-recordings?profile_id=${encodeURIComponent(profileId)}`
+    : "/api/call-recordings";
+  const data = await requestJson<unknown>(url);
+  const items = Array.isArray(data)
+    ? data
+    : Array.isArray((data as { call_recordings?: unknown[] }).call_recordings)
+      ? (data as { call_recordings: unknown[] }).call_recordings
+      : Array.isArray((data as { recordings?: unknown[] }).recordings)
+        ? (data as { recordings: unknown[] }).recordings
+        : [];
+  return items.map((item) =>
+    normalizeCallRecording(item as Record<string, unknown>)
+  );
+}
+
+export async function getCallRecording(
+  id: string
+): Promise<CallRecordingDetail> {
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/call-recordings/${encodeURIComponent(id)}`
+  );
+  return normalizeCallRecordingDetail(raw);
+}
+
+export async function createCallRecording(
+  formData: FormData
+): Promise<CallRecordingDetail> {
+  const raw = await requestJson<Record<string, unknown>>(
+    "/api/call-recordings",
+    {
+      method: "POST",
+      body: formData,
+    }
+  );
+  return normalizeCallRecordingDetail(raw);
+}
+
+export async function renameRecordingSpeakers(
+  id: string,
+  labels: Record<string, string>
+): Promise<CallRecording> {
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/call-recordings/${encodeURIComponent(id)}/speakers`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ labels }),
+    }
+  );
+  const recObj = (raw.call_recording ?? raw.recording ?? raw) as Record<
+    string,
+    unknown
+  >;
+  return normalizeCallRecording({
+    ...recObj,
+    speaker_labels: raw.speaker_labels ?? recObj.speaker_labels ?? labels,
+  });
+}
+
+export async function applyRecordingDebrief(
+  id: string,
+  payload: ApplyDebriefInput
+): Promise<ApplyDebriefResponse> {
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/call-recordings/${encodeURIComponent(id)}/debrief/apply`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  const debriefObj = (raw.debrief ?? {}) as Record<string, unknown>;
+  const createdRaw = Array.isArray(raw.created_items) ? raw.created_items : [];
+  const memoriesRaw = Array.isArray(raw.added_memories) ? raw.added_memories : [];
+  return {
+    debrief: normalizeAutoDebriefDraft(debriefObj),
+    already_applied: Boolean(raw.already_applied),
+    resolved_item_ids: Array.isArray(raw.resolved_item_ids)
+      ? raw.resolved_item_ids.map(String)
+      : [],
+    created_items: createdRaw.map((item) =>
+      normalizeOpenItem(item as Record<string, unknown>)
+    ),
+    added_memories: memoriesRaw.map((entry) =>
+      typeof entry === "string"
+        ? { id: "", text: entry, created_at: "" }
+        : normalizeMemorySnippet((entry ?? {}) as Record<string, unknown>)
+    ),
+    last_call_at:
+      typeof raw.last_call_at === "string" ? raw.last_call_at : null,
+  };
+}
+
+export async function discardRecordingDebrief(id: string): Promise<void> {
+  await requestJson<unknown>(
+    `/api/call-recordings/${encodeURIComponent(id)}/debrief/discard`,
+    { method: "POST" }
+  );
+}
+
+export async function retryRecordingDebrief(
+  id: string
+): Promise<AutoDebriefDraft | null> {
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/call-recordings/${encodeURIComponent(id)}/debrief/retry`,
+    { method: "POST" }
+  );
+  const debriefObj = raw.debrief ?? raw;
+  if (debriefObj && typeof debriefObj === "object") {
+    return normalizeAutoDebriefDraft(debriefObj as Record<string, unknown>);
+  }
+  return null;
+}
+
+export async function deleteCallRecording(id: string): Promise<void> {
+  await requestJson<unknown>(
+    `/api/call-recordings/${encodeURIComponent(id)}`,
+    { method: "DELETE" }
+  );
 }

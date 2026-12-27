@@ -2498,3 +2498,514 @@ input[lang]:not([lang^="en"]) {
     fill-opacity: 0 !important;
   }
 }
+
+/* ============================================================
+   Header Compactness for 3 Nav Tabs (640px-799px)
+   ============================================================ */
+@media (min-width: 640px) and (max-width: 799px) {
+  .header-left {
+    gap: var(--space-2);
+  }
+
+  .header-brand .brand-wordmark {
+    display: none;
+  }
+
+  .header-nav-item {
+    padding: var(--space-0) var(--space-2);
+    font-size: 0.875rem;
+  }
+}
+
+@media (max-width: 639px) {
+  .bottom-nav-link {
+    padding: var(--space-1) var(--space-1);
+    white-space: nowrap;
+  }
+}
+
+/* ============================================================
+   Layer 3 — Consented Calls View (.calls-*)
+   Tokens ONLY. Zero Rani Pink, Zero Gradients, 14px Floor, 48px Controls.
+   ============================================================ */
+.calls-view {
+  min-width: 0;
+}
+
+.calls-top-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.calls-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.calls-profile-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.calls-single-profile {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--size-control-md);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+  border: var(--border-width) solid var(--color-border);
+  background-color: var(--member-bg);
+  color: var(--member-fg);
+}
+
+.calls-single-profile .monogram-avatar {
+  border-color: var(--member-fg);
+  color: var(--member-fg);
+}
+
+.calls-card {
+  background-color: var(--color-surface-elevated);
+  color: var(--color-text);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  box-shadow: none;
+}
+
+.calls-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border-bottom: var(--border-width) solid var(--color-border);
+  border-top-left-radius: 4px;
+  border-top-right-radius: 4px;
+}
+
+@media (min-width: 640px) {
+  .calls-card-header {
+    padding: var(--space-4) var(--space-6);
+  }
+}
+
+.calls-card-header-ink {
+  background-color: var(--color-surface-subtle);
+  color: var(--color-text);
+}
+
+.calls-card-header-surface {
+  background-color: var(--color-surface-subtle);
+  color: var(--color-text);
+}
+
+.calls-card-header-cobalt {
+  background-color: var(--color-cobalt);
+  color: var(--color-on-cobalt);
+}
+
+.calls-card-header-cobalt :focus-visible {
+  outline: 3px solid var(--color-focus-ring-on-shell);
+  outline-offset: 2px;
+}
+
+.calls-card-header-green {
+  background-color: var(--color-green);
+  color: var(--color-on-green);
+}
+
+.calls-header-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.calls-card-body {
+  padding: var(--space-4);
+  min-width: 0;
+}
+
+@media (min-width: 640px) {
+  .calls-card-body {
+    padding: var(--space-6);
+  }
+}
+
+.calls-honest-note {
+  padding: var(--space-4);
+  border-radius: var(--radius-sm);
+  border: var(--border-width) solid var(--color-border-strong);
+  background-color: var(--color-surface-subtle);
+  color: var(--color-text);
+}
+
+.calls-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  min-height: var(--size-control-md);
+  padding: var(--space-2) var(--space-0);
+  cursor: pointer;
+}
+
+.calls-checkbox {
+  width: var(--space-6);
+  height: var(--space-6);
+  margin: var(--space-0);
+  flex-shrink: 0;
+  accent-color: var(--color-cobalt);
+  cursor: pointer;
+}
+
+.calls-checkbox:disabled {
+  cursor: not-allowed;
+}
+
+.calls-check-text {
+  padding-top: 0;
+  min-width: 0;
+}
+
+.calls-check-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.calls-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+/* Active Recording Full-Width Vermilion Banner (Zero Rani Pink) */
+.calls-recording-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-6);
+  border-radius: var(--radius-sm);
+  border: var(--border-width) solid var(--color-border);
+  background-color: var(--color-vermilion);
+  color: var(--color-on-vermilion);
+  box-shadow: none;
+}
+
+.calls-recording-banner :focus-visible {
+  outline: 3px solid var(--color-white);
+  outline-offset: 2px;
+}
+
+.calls-recording-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.calls-recording-dot {
+  flex-shrink: 0;
+  color: var(--color-white);
+}
+
+.calls-recording-timer {
+  font-size: 1.125rem;
+  line-height: 1.5rem;
+  font-weight: 600;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  border: var(--border-width) solid var(--color-white);
+  background-color: var(--color-ink-static);
+  color: var(--color-white);
+}
+
+.calls-recording-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+/* Split Workspace: Past Recordings List + Transcript & Draft Debrief */
+.calls-workspace-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+@media (min-width: 1024px) {
+  .calls-workspace-grid {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: var(--space-6);
+  }
+}
+
+.calls-recording-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-0);
+  border-bottom: var(--border-width) solid var(--color-border);
+}
+
+.calls-recording-row:last-child {
+  border-bottom: none;
+}
+
+.calls-recording-row-selected {
+  padding-inline: var(--space-4);
+  margin-inline: calc(var(--space-4) * -1);
+  background-color: var(--color-surface-subtle);
+  border-left: var(--space-2) solid var(--color-link-text);
+}
+
+.calls-recording-select {
+  display: flex;
+  flex: 1 1 14rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: var(--size-control-md);
+  padding: var(--space-2) var(--space-0);
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.calls-recording-meta-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.calls-recording-meta-bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.calls-delete-btn {
+  border-color: var(--color-urgent-text);
+  color: var(--color-urgent-text);
+  flex-shrink: 0;
+}
+
+.calls-discard-btn {
+  border-color: var(--color-urgent-text);
+  color: var(--color-urgent-text);
+}
+
+.calls-inline-saved {
+  color: var(--color-saved-text);
+  font-weight: 700;
+}
+
+.calls-inline-accent {
+  color: var(--color-link-text);
+  font-weight: 700;
+}
+
+/* Status Badges (Icon + Text always, 14px minimum, 4px corners) */
+.calls-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: 4px;
+  border: 1px solid var(--color-border);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.calls-status-neutral {
+  background-color: var(--color-surface-subtle);
+  color: var(--color-text);
+  border-color: var(--color-border-strong);
+}
+
+.calls-status-cobalt {
+  background-color: var(--color-cobalt);
+  color: var(--color-on-cobalt);
+}
+
+.calls-status-marigold {
+  background-color: var(--color-marigold);
+  color: var(--color-on-marigold);
+}
+
+.calls-status-green {
+  background-color: var(--color-green);
+  color: var(--color-on-green);
+}
+
+.calls-status-vermilion {
+  background-color: var(--color-vermilion);
+  color: var(--color-on-vermilion);
+}
+
+.calls-applied-stamp {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-1) var(--space-2);
+  border-radius: 4px;
+  border: var(--border-width) solid var(--color-white);
+  background-color: var(--color-ink-static);
+  color: var(--color-white);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Cobalt Transcript Header Metadata */
+.calls-cobalt-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-on-cobalt-muted);
+}
+
+.calls-cobalt-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: 4px;
+  border: 1px solid var(--color-call-rule);
+  color: var(--color-on-cobalt);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+}
+
+.calls-provenance-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+/* Inline Speaker Label Editor */
+.calls-speaker-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border-radius: var(--radius-sm);
+  border: var(--border-width) solid var(--color-border-strong);
+  background-color: var(--color-surface-subtle);
+}
+
+.calls-speaker-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--space-4);
+}
+
+.calls-speaker-input-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.calls-speaker-swatch {
+  width: var(--space-4);
+  height: var(--space-4);
+  border-radius: 4px;
+  border: var(--border-width) solid var(--color-ink-static);
+  background-color: var(--member-bg);
+  flex-shrink: 0;
+}
+
+/* Speaker-Separated Conversation Stream (rule-separated, swatch accent edge) */
+.calls-transcript-list {
+  list-style: none;
+  margin: var(--space-0);
+  padding: var(--space-0);
+}
+
+.calls-segment-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-0) var(--space-4) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  border-left: var(--space-2) solid var(--member-bg);
+}
+
+.calls-segment-row:last-child {
+  border-bottom: none;
+}
+
+.calls-segment-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.calls-segment-speaker {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-1) var(--space-2);
+  border-radius: 4px;
+  border: 1px solid var(--color-ink-static);
+  background-color: var(--member-bg);
+  color: var(--member-fg);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 700;
+}
+
+.calls-segment-text {
+  overflow-wrap: anywhere;
+}
+
+/* Draft Debrief Proposals */
+.calls-proposal-group {
+  padding-top: var(--space-4);
+  border-top: var(--border-width) solid var(--color-border);
+}
+
+.calls-applied-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.calls-applied-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
