@@ -34,12 +34,14 @@ from backend.media import (
 from backend.routes.health import SAFE_BETA_LABEL
 from backend.routes.profiles import resolve_profile
 from backend.sarvam.llm import (
+    LLM_MODEL_ID,
+    LLMOutputError,
     extract_moments_and_items,
     generate_call_card,
     parse_debrief,
 )
-from backend.sarvam.stt import transcribe_short_audio
-from backend.sarvam.translate import translate_text
+from backend.sarvam.stt import STT_MODEL_ID, transcribe_short_audio
+from backend.sarvam.translate import MAYURA_MODEL, translate_text
 from backend.sarvam.tts_provider import (
     TTSRequest,
     get_tts_provider,
@@ -82,6 +84,18 @@ def _safe_unlink(path: Path | None) -> None:
             path.unlink()
     except OSError:
         pass
+
+
+def _sanitize_error_message(exc: Exception, fallback: str) -> str:
+    text = str(exc).strip()
+    if (
+        not text
+        or "sk_" in text
+        or "SARVAM_API_KEY" in text
+        or "api-subscription-key" in text.lower()
+    ):
+        return fallback
+    return text[:320]
 
 
 def _fallback_warning_if_needed(speaker: str, language_code: str) -> list[str]:
@@ -393,12 +407,38 @@ def _transcribe_uploaded_audio(
             normalized_path = maybe_norm
         audio_for_stt = normalized_path or raw_path
 
-        stt_res = transcribe_short_audio(
-            audio_for_stt,
-            language_code=language_code,
-            mode=mode,
-            duration_sec=duration_sec,
-        )
+        try:
+            stt_res = transcribe_short_audio(
+                audio_for_stt,
+                language_code=language_code,
+                mode=mode,
+                duration_sec=duration_sec,
+            )
+        except Exception as exc:
+            err_msg = _sanitize_error_message(
+                exc, "Could not transcribe audio right now. Please try again."
+            )
+            record_event(
+                conn,
+                layer=1,
+                product_pillar="stt_rest",
+                model_id=STT_MODEL_ID,
+                operation=operation,
+                units={
+                    "seconds": duration_sec or 0.0,
+                    "mode": mode,
+                    "language_code": language_code,
+                },
+                estimated_inr=0.0,
+                cache_hit=False,
+                status="error",
+                error_code=type(exc).__name__,
+                commit=True,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=err_msg,
+            ) from exc
         record_event(
             conn,
             layer=1,
@@ -510,11 +550,35 @@ async def create_voice_note(
         stt_mode = None
 
     llm_usage: dict[str, Any] = {}
-    extracted = extract_moments_and_items(
-        transcript_raw,
-        profile,
-        usage_out=llm_usage,
-    )
+    try:
+        extracted = extract_moments_and_items(
+            transcript_raw,
+            profile,
+            usage_out=llm_usage,
+        )
+    except LLMOutputError:
+        raise
+    except Exception as exc:
+        err_msg = _sanitize_error_message(
+            exc, "Could not analyze note right now. Please try again."
+        )
+        record_event(
+            conn,
+            layer=1,
+            product_pillar="llm",
+            model_id=LLM_MODEL_ID,
+            operation="extract_moments_and_items",
+            units={},
+            estimated_inr=0.0,
+            cache_hit=False,
+            status="error",
+            error_code=type(exc).__name__,
+            commit=True,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=err_msg,
+        ) from exc
 
     note_id = str(uuid.uuid4())
     now = utc_now_iso()
@@ -783,9 +847,33 @@ def create_call_card(
                 moments.append(text)
 
     llm_usage: dict[str, Any] = {}
-    draft = generate_call_card(
-        profile, open_items, moments[:8], usage_out=llm_usage
-    )
+    try:
+        draft = generate_call_card(
+            profile, open_items, moments[:8], usage_out=llm_usage
+        )
+    except LLMOutputError:
+        raise
+    except Exception as exc:
+        err_msg = _sanitize_error_message(
+            exc, "Could not generate call card right now. Please try again."
+        )
+        record_event(
+            conn,
+            layer=1,
+            product_pillar="llm",
+            model_id=LLM_MODEL_ID,
+            operation="generate_call_card",
+            units={},
+            estimated_inr=0.0,
+            cache_hit=False,
+            status="error",
+            error_code=type(exc).__name__,
+            commit=True,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=err_msg,
+        ) from exc
 
     script_en = str(draft["script_en"]).strip()
     script_te = str(draft["script_te"]).strip()
@@ -793,12 +881,34 @@ def create_call_card(
     translate_event: dict[str, Any] | None = None
 
     if target_lang != "en-IN" and not has_target_script(script_te, target_lang) and script_en:
-        tr = translate_text(
-            script_en,
-            source_language_code="en-IN",
-            target_language_code=target_lang,
-            mode="modern-colloquial",
-        )
+        try:
+            tr = translate_text(
+                script_en,
+                source_language_code="en-IN",
+                target_language_code=target_lang,
+                mode="modern-colloquial",
+            )
+        except Exception as exc:
+            err_msg = _sanitize_error_message(
+                exc, "Could not translate call card right now. Please try again."
+            )
+            record_event(
+                conn,
+                layer=1,
+                product_pillar="translate",
+                model_id=MAYURA_MODEL,
+                operation="translate_call_card",
+                units={"chars": len(script_en), "mode": "modern-colloquial"},
+                estimated_inr=0.0,
+                cache_hit=False,
+                status="error",
+                error_code=type(exc).__name__,
+                commit=True,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=err_msg,
+            ) from exc
         script_te = tr.translated_text
         translation_model = tr.model
         translate_event = {
@@ -1069,16 +1179,43 @@ def read_call_card_aloud(
         }
 
     provider = get_tts_provider()
-    tts_result = provider.synthesize(
-        TTSRequest(
-            text=script_te,
-            language_code=target_lang,
-            speaker=speaker,
-            output_audio_codec="mp3",
-            speech_sample_rate=22050,
-            pace=pace,
+    try:
+        tts_result = provider.synthesize(
+            TTSRequest(
+                text=script_te,
+                language_code=target_lang,
+                speaker=speaker,
+                output_audio_codec="mp3",
+                speech_sample_rate=22050,
+                pace=pace,
+            )
         )
-    )
+    except Exception as exc:
+        err_msg = _sanitize_error_message(
+            exc, "Could not synthesize audio right now. Please try again."
+        )
+        record_event(
+            conn,
+            layer=1,
+            product_pillar="tts",
+            model_id=default_model_label,
+            operation="read_aloud",
+            units={
+                "chars": len(script_te),
+                "speaker": speaker,
+                "pace": pace,
+                "language_code": target_lang,
+            },
+            estimated_inr=0.0,
+            cache_hit=False,
+            status="error",
+            error_code=type(exc).__name__,
+            commit=True,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=err_msg,
+        ) from exc
 
     tmp_path = cache_path.with_suffix(".mp3.tmp")
     tmp_path.write_bytes(tts_result.audio_bytes)
@@ -1225,9 +1362,33 @@ async def create_debrief(
     valid_open_ids = {item["id"] for item in open_items}
 
     llm_usage: dict[str, Any] = {}
-    parsed_debrief = parse_debrief(
-        raw_input, open_items, profile=profile, usage_out=llm_usage
-    )
+    try:
+        parsed_debrief = parse_debrief(
+            raw_input, open_items, profile=profile, usage_out=llm_usage
+        )
+    except LLMOutputError:
+        raise
+    except Exception as exc:
+        err_msg = _sanitize_error_message(
+            exc, "Could not process debrief right now. Please try again."
+        )
+        record_event(
+            conn,
+            layer=1,
+            product_pillar="llm",
+            model_id=LLM_MODEL_ID,
+            operation="parse_debrief",
+            units={},
+            estimated_inr=0.0,
+            cache_hit=False,
+            status="error",
+            error_code=type(exc).__name__,
+            commit=True,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=err_msg,
+        ) from exc
 
     resolved_ids: list[str] = []
     for candidate_id in parsed_debrief.get("resolved_item_ids") or []:

@@ -603,3 +603,94 @@ def test_full_layer1_loop_cache_invalidation_debrief_and_telemetry(
     )
     assert summary["total_inr"] == pytest.approx(expected_total, abs=1e-5)
     assert summary["remaining_inr"] == pytest.approx(1000.0 - expected_total, abs=1e-5)
+
+
+def test_core_loop_upstream_failures_return_502_without_key_leak(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def fail_secret(*_args: Any, **_kwargs: Any):
+        raise RuntimeError("Upstream 401 with sk_live_secret_123 and SARVAM_API_KEY")
+
+    def fail_down(*_args: Any, **_kwargs: Any):
+        raise ConnectionError("Sarvam upstream unreachable")
+
+    # 1. Voice note audio upload -> STT failure returns 502, strips secrets, leaves no rows/files
+    monkeypatch.setattr("backend.routes.core_loop.transcribe_short_audio", fail_secret)
+    audio_resp = client.post(
+        "/api/voice-notes",
+        data={"profile_id": DEFAULT_PROFILE_ID, "mode": "codemix"},
+        files={"audio": ("note.wav", _make_wav_bytes(3.0), "audio/wav")},
+    )
+    assert audio_resp.status_code == 502
+    assert "sk_live_secret_123" not in audio_resp.text
+    assert "SARVAM_API_KEY" not in audio_resp.text
+    assert audio_resp.json()["detail"] == "Could not transcribe audio right now. Please try again."
+    assert client.get("/api/voice-notes").json() == []
+    assert list((tmp_path / "audio").glob("note_*")) == []
+
+    # 2. Text note -> extract failure returns 502, leaves no rows
+    monkeypatch.setattr("backend.routes.core_loop.extract_moments_and_items", fail_down)
+    text_resp = client.post(
+        "/api/voice-notes",
+        json={"profile_id": DEFAULT_PROFILE_ID, "text": "Ask Amma about Sunday lunch"},
+    )
+    assert text_resp.status_code == 502
+    assert "Sarvam upstream unreachable" in text_resp.json()["detail"]
+    assert client.get("/api/voice-notes").json() == []
+
+    # 3. Call card -> LLM failure returns 502, leaves no rows
+    monkeypatch.setattr("backend.routes.core_loop.generate_call_card", fail_down)
+    card_fail = client.post("/api/call-cards", json={"profile_id": DEFAULT_PROFILE_ID})
+    assert card_fail.status_code == 502
+    assert client.get("/api/call-cards").json() == []
+
+    # 4. Call card -> Translate failure returns 502 when script lacks target script
+    monkeypatch.setattr(
+        "backend.routes.core_loop.generate_call_card",
+        lambda *_a, **_kw: {
+            "title": "Sunday Check-in",
+            "openers": [{"en": "How are you?", "te": "How are you?", "open_item_id": None}],
+            "script_en": "Hello Amma, how are you?",
+            "script_te": "Hello Amma, how are you?",
+        },
+    )
+    monkeypatch.setattr("backend.routes.core_loop.translate_text", fail_secret)
+    tr_fail = client.post("/api/call-cards", json={"profile_id": DEFAULT_PROFILE_ID})
+    assert tr_fail.status_code == 502
+    assert "sk_live_secret_123" not in tr_fail.text
+    assert tr_fail.json()["detail"] == "Could not translate call card right now. Please try again."
+    assert client.get("/api/call-cards").json() == []
+
+    # 5. Read-aloud -> TTS failure returns 502
+    monkeypatch.setattr(
+        "backend.routes.core_loop.generate_call_card",
+        lambda *_a, **_kw: {
+            "title": "Sunday Check-in",
+            "openers": [{"en": "How are you?", "te": "ఎలా ఉన్నారు?", "open_item_id": None}],
+            "script_en": "Hello Amma",
+            "script_te": "నమస్కారం అమ్మా",
+        },
+    )
+    card_ok = client.post("/api/call-cards", json={"profile_id": DEFAULT_PROFILE_ID})
+    assert card_ok.status_code == 201
+    card_id = card_ok.json()["id"]
+
+    class BrokenTTS:
+        def synthesize(self, _req: Any) -> Any:
+            raise RuntimeError("TTS upstream failed with api-subscription-key=bad")
+
+    monkeypatch.setattr("backend.routes.core_loop.get_tts_provider", lambda: BrokenTTS())
+    tts_fail = client.post(f"/api/call-cards/{card_id}/read-aloud", json={})
+    assert tts_fail.status_code == 502
+    assert "api-subscription-key" not in tts_fail.text
+    assert tts_fail.json()["detail"] == "Could not synthesize audio right now. Please try again."
+
+    # 6. Debrief -> LLM failure returns 502, leaves no rows
+    monkeypatch.setattr("backend.routes.core_loop.parse_debrief", fail_down)
+    deb_fail = client.post(
+        "/api/debriefs",
+        json={"profile_id": DEFAULT_PROFILE_ID, "text": "Spoke for 10 mins"},
+    )
+    assert deb_fail.status_code == 502
+    assert client.get("/api/debriefs").json() == []
+
