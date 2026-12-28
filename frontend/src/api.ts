@@ -554,6 +554,8 @@ export async function createTextVoiceNote(
   return {
     voice_note: normalizeVoiceNote(noteObj),
     open_items: openItems,
+    skipped_duplicates:
+      typeof raw.skipped_duplicates === "number" ? raw.skipped_duplicates : 0,
   };
 }
 
@@ -580,6 +582,8 @@ export async function createAudioVoiceNote(
   return {
     voice_note: normalizeVoiceNote(noteObj),
     open_items: openItems,
+    skipped_duplicates:
+      typeof raw.skipped_duplicates === "number" ? raw.skipped_duplicates : 0,
   };
 }
 
@@ -1439,6 +1443,8 @@ export async function loadSampleVoiceNote(
   return {
     voice_note: normalizeVoiceNote(noteObj),
     open_items: openItemsRaw.map(normalizeOpenItem),
+    skipped_duplicates:
+      typeof raw.skipped_duplicates === "number" ? raw.skipped_duplicates : 0,
   };
 }
 

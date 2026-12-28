@@ -104,6 +104,7 @@ export interface VoiceNote {
 export interface VoiceNoteCreateResponse {
   voice_note: VoiceNote;
   open_items: OpenItem[];
+  skipped_duplicates?: number;
 }
 
 export interface OpenItem {

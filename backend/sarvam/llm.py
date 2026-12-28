@@ -468,7 +468,7 @@ def extract_moments_and_items(
         f'[{{"title_en":"concise task","title_te":"{local_placeholder}","item_kind":"follow_up","due_hint":"This Sunday"}}]}}'
     )
     system_prompt = (
-        "You extract concise life moments and actionable call-prep open items from a student's "
+        "You extract concise life moments and actionable call-prep open items from a caller's "
         f"note (which may be in {lang['name']}, {lang['mix_label']}, or English) about talking to family.\n"
         f"Family member: {name} ({relationship}). Target language: {lang['name']} ({lang['native_name']}, {lang['code']}).\n"
         f"{_tone_instruction(tone_pref)}\n"
@@ -545,24 +545,23 @@ def generate_call_card(
         f'"script_en":"Short English briefing","script_te":"{local_script_ph}"}}'
     )
     system_prompt = (
-        "You prepare a short, calm, private pre-call briefing card for a student living away from home "
-        "before they phone their family member.\n"
+        "You prepare a short, calm, private pre-call briefing card with direct spoken words "
+        "for someone before they phone their family member.\n"
         f"Calling: {name} ({relationship}). Target language: {lang['name']} ({lang['native_name']}, {lang['code']}).\n"
         f"{_tone_instruction(tone_pref)}\n"
         f"{lang['tone_note']}\n"
         "This is a private pre-call speaking guide to read aloud, NOT a voice postcard, "
         "NOT a greeting card to send, and NOT an AI phone call.\n"
-        "CRITICAL PERSPECTIVE RULE:\n"
-        "- The CALLER (the student) is speaking TO the family member.\n"
-        f"- EVERY opener (`en` and `te`) and `script_te` MUST be written strictly in first-person caller ('I') "
-        f"addressing {name} ('you' / respectful equivalent in {lang['name']}).\n"
-        f"- RIGHT example: \"{name}, I wanted to check if you took your BP tablets today.\" / \"I will call you this Sunday evening.\"\n"
-        "- WRONG example (NEVER reverse perspective!): \"What you mentioned about calling Sunday\" or speaking as if "
-        "the family member is the caller.\n"
+        "CRITICAL PERSPECTIVE & DIRECT-SPEECH RULE:\n"
+        "- The CALLER is speaking directly TO the family member (NEVER reverse perspective — never speak as if the family member is the caller).\n"
+        f"- EVERY opener (`en` and `te`), `script_en`, and `script_te` MUST be written in first-person caller voice directly addressing {name} ('you' / respectful equivalent in {lang['name']}).\n"
+        "- NEVER use meta-phrasing or narrator descriptions! Do NOT write 'First I will ask how you are', 'Then I will remind you about...', 'I should check if...', or 'I want to ask about...'.\n"
+        f"- RIGHT example: \"{name}, how are you doing? Did you take your BP tablets today? Is the electricity bill paid yet?\"\n"
+        "- WRONG example (NEVER write this!): \"First I will ask how you are, then I will check about the BP tablets and electricity bill.\"\n"
         "Rules:\n"
         f"- title: brief English title (e.g. 'Sunday call prep with {name}'). Avoid spaced em-dashes.\n"
         f"- openers: exactly 3 warm, natural conversation openers grounded in the open items, memories, and moments. {opener_local_rule}\n"
-        "- script_en: calm 2-4 sentence English briefing of what to say and ask on the call, in first-person caller voice.\n"
+        "- script_en: 2-4 short direct sentences you can literally say aloud on the call (no narrator meta-phrasing).\n"
         f"{script_local_rule}\n"
         "- Weave any relevant saved family memory notes naturally (for example preferred calling times or recent health updates).\n"
         "- Stick strictly to the supplied open items, memories, and moments; do not fabricate events.\n"
@@ -651,8 +650,9 @@ def parse_debrief(
         f'"new_open_items":[{{"title_en":"follow-up","title_te":"{local_item_ph}","item_kind":"follow_up","due_hint":"Next Sunday"}}]}}'
     )
     system_prompt = (
-        f"You parse a student's short post-call debrief about {name} ({relationship}) "
+        f"You parse a caller's short post-call debrief about {name} ({relationship}) "
         f"(note may be in English, {lang['name']}, or {lang['mix_label']}) against their existing open items.\n"
+        f"Never invent a role (such as 'the student') that is not stated in the note.\n"
         f"Target language: {lang['name']} ({lang['native_name']}, {lang['code']}).\n"
         f"{_tone_instruction(tone_pref)}\n"
         f"{lang['tone_note']}\n"
@@ -779,8 +779,9 @@ def generate_auto_debrief(
         '"new_memories":["Short durable fact to remember about this family member"]}'
     )
     system_prompt = (
-        f"You review a consented, speaker-separated phone call transcript involving a student and {name} "
-        f"({relationship}) and propose a calm draft debrief for the student to review before saving.\n"
+        f"You review a consented, speaker-separated phone call transcript involving the caller and {name} "
+        f"({relationship}) and propose a calm draft debrief for the caller to review before saving.\n"
+        "Refer to speakers only by their transcript labels or as 'the caller' — NEVER invent roles (such as 'the student') not stated in the transcript.\n"
         f"Target language: {lang['name']} ({lang['native_name']}, {lang['code']}).\n"
         f"{_tone_instruction(tone_pref)}\n"
         f"{lang['tone_note']}\n"
@@ -909,7 +910,7 @@ def explain_document(
     )
     system_prompt = (
         "You are a careful, plain-language reading aid explaining a scanned bill, notice, or "
-        f"prescription so a student can double-check it and share it clearly with {name}.\n"
+        f"prescription so someone can double-check it and share it clearly with {name}.\n"
         f"Target language: {lang['name']} ({lang['native_name']}, {lang['code']}).\n"
         f"{lang['tone_note']}\n"
         "ACCURACY RULES:\n"

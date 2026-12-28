@@ -11,7 +11,7 @@ from backend.config import get_settings
 from backend.db import get_db, get_schema_version
 from backend.demo_guard import get_total_estimated_spend_inr
 from backend.media import ffmpeg_available, ffprobe_available
-from backend.telemetry import get_telemetry_summary
+from backend.telemetry import CREDIT_BUDGET_INR, get_telemetry_summary
 
 router = APIRouter(prefix="/api", tags=["health"])
 
@@ -50,5 +50,7 @@ def health(conn: sqlite3.Connection = Depends(get_db)) -> dict[str, Any]:
 
 @router.get("/telemetry/summary")
 def telemetry_summary(conn: sqlite3.Connection = Depends(get_db)) -> dict[str, Any]:
-    """Return estimated INR spend against the 1,000-credit budget and recent events."""
-    return get_telemetry_summary(conn)
+    """Return estimated INR spend against the active budget (demo cap or 1,000 credits)."""
+    settings = get_settings(require_api_key=False)
+    budget_inr = settings.demo_max_spend_inr if settings.demo_mode else CREDIT_BUDGET_INR
+    return get_telemetry_summary(conn, budget_inr=budget_inr)

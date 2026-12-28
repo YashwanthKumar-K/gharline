@@ -205,3 +205,53 @@ def test_spa_fallback_returns_index_and_api_404_stays_json(
     api_404 = client.get("/api/does-not-exist")
     assert api_404.status_code == 404
     assert api_404.json() == {"detail": "API endpoint not found."}
+
+
+def test_telemetry_budget_matches_demo_cap(
+    isolated_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _ = isolated_client
+    monkeypatch.setenv("DEMO_MODE", "true")
+    monkeypatch.setenv("DEMO_MAX_SPEND_INR", "120")
+
+    summary = client.get("/api/telemetry/summary")
+    assert summary.status_code == 200
+    assert summary.json()["budget_inr"] == 120.0
+    assert summary.json()["remaining_inr"] == 120.0
+
+
+def test_voice_note_deduplicates_matching_open_items(
+    isolated_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _ = isolated_client
+    monkeypatch.setattr(
+        "backend.routes.core_loop.extract_moments_and_items",
+        lambda *_a, **_kw: {
+            "moments": ["Pay electricity bill Sunday"],
+            "open_items": [
+                {
+                    "title_en": "Check the electricity bill",
+                    "title_te": "కరెంట్ బిల్లు చూడాలి",
+                    "item_kind": "follow_up",
+                    "due_hint": "Sunday",
+                },
+                {
+                    "title_en": "Ask about electricity bill",
+                    "title_te": "కరెంట్ బిల్లు గురించి అడగాలి",
+                    "item_kind": "question",
+                    "due_hint": "Sunday",
+                },
+            ],
+        },
+    )
+
+    first = client.post("/api/voice-notes", json={"text": "electricity bill Sunday"})
+    assert first.status_code == 201, first.text
+    assert len(first.json()["open_items"]) == 1
+    assert first.json()["skipped_duplicates"] == 1
+
+    second = client.post("/api/voice-notes", json={"text": "electricity bill Sunday"})
+    assert second.status_code == 201, second.text
+    assert len(second.json()["open_items"]) == 0
+    assert second.json()["skipped_duplicates"] == 2
+

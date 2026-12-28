@@ -706,6 +706,13 @@ export function App() {
           <NotFoundView onGoHome={handleGoHome} />
         ) : (
           <>
+            <p
+              className="type-body-medium muted m0"
+              style={{ marginBottom: "var(--space-4)" }}
+            >
+              GharLine helps you prepare for, and follow up after, calls home — in their language.
+            </p>
+
             <PwaInstallCard
               visible={firstGenDone && !pwaDismissed && !isStandalone}
               canPrompt={Boolean(deferredInstallPrompt)}

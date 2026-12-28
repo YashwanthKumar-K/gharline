@@ -4,8 +4,6 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#1F3FD1" />
-    <meta name="theme-color" content="#1F3FD1" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
@@ -34,10 +32,18 @@
           var saved = localStorage.getItem("gharline-theme");
           if (saved === "light" || saved === "dark") {
             document.documentElement.setAttribute("data-theme", saved);
+          } else {
+            document.documentElement.setAttribute("data-theme", "light");
           }
-        } catch (e) {}
+        } catch (e) {
+          document.documentElement.setAttribute("data-theme", "light");
+        }
       })();
     </script>
+    <style>
+      html, body { background-color: #FFFFFF; color: #1A1433; }
+      html[data-theme="dark"], html[data-theme="dark"] body { background-color: #000000; color: #FFFFFF; }
+    </style>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

@@ -762,6 +762,21 @@ export function HomeView({
     return dates;
   }, [profile.last_call_at, debriefs]);
 
+  const latestCallAt = useMemo(() => {
+    let newestIso: string | null = profile.last_call_at ?? null;
+    let newestMs = newestIso ? new Date(newestIso).getTime() : Number.NaN;
+    for (const iso of callDates) {
+      if (!iso) continue;
+      const ms = new Date(iso).getTime();
+      if (!Number.isFinite(ms)) continue;
+      if (!Number.isFinite(newestMs) || ms > newestMs) {
+        newestMs = ms;
+        newestIso = iso;
+      }
+    }
+    return newestIso;
+  }, [callDates, profile.last_call_at]);
+
   const callsThisWeek = useMemo(() => {
     const nowMs = Date.now();
     const weekStartMs = nowMs - 7 * 86_400_000;
@@ -868,12 +883,19 @@ export function HomeView({
       setNoteText("");
       await refreshItemsAndNotes();
       const added = result.open_items.length;
+      const skipped = result.skipped_duplicates ?? 0;
+      const skipSuffix =
+        skipped > 0
+          ? ` Skipped ${skipped} duplicate ${skipped === 1 ? "item" : "items"} already open.`
+          : "";
       setNoteNotice({
         tone: "success",
         text:
           added > 0
-            ? `Note saved. Added ${added} ${added === 1 ? "open item" : "open items"}.`
-            : "Note saved. No new open items found.",
+            ? `Note saved. Added ${added} ${added === 1 ? "open item" : "open items"}.${skipSuffix}`
+            : skipped > 0
+              ? `Note saved.${skipSuffix}`
+              : "Note saved. No new open items found.",
       });
     } catch (err) {
       setNoteNotice({
@@ -897,12 +919,19 @@ export function HomeView({
       const result = await loadSampleVoiceNote(sampleKey, profile.id);
       await refreshItemsAndNotes();
       const added = result.open_items.length;
+      const skipped = result.skipped_duplicates ?? 0;
+      const skipSuffix =
+        skipped > 0
+          ? ` Skipped ${skipped} duplicate ${skipped === 1 ? "item" : "items"} already open.`
+          : "";
       setNoteNotice({
         tone: "success",
         text:
           added > 0
-            ? `Sample note transcribed. Added ${added} ${added === 1 ? "open item" : "open items"}.`
-            : "Sample note transcribed and saved to recent moments.",
+            ? `Sample note transcribed. Added ${added} ${added === 1 ? "open item" : "open items"}.${skipSuffix}`
+            : skipped > 0
+              ? `Sample note transcribed.${skipSuffix}`
+              : "Sample note transcribed and saved to recent moments.",
       });
     } catch (err) {
       setNoteNotice({
@@ -934,12 +963,19 @@ export function HomeView({
       );
       await refreshItemsAndNotes();
       const added = result.open_items.length;
+      const skipped = result.skipped_duplicates ?? 0;
+      const skipSuffix =
+        skipped > 0
+          ? ` Skipped ${skipped} duplicate ${skipped === 1 ? "item" : "items"} already open.`
+          : "";
       setNoteNotice({
         tone: "success",
         text:
           added > 0
-            ? `Voice note transcribed. Added ${added} ${added === 1 ? "open item" : "open items"}.`
-            : "Voice note transcribed and saved to recent moments.",
+            ? `Voice note transcribed. Added ${added} ${added === 1 ? "open item" : "open items"}.${skipSuffix}`
+            : skipped > 0
+              ? `Voice note transcribed.${skipSuffix}`
+              : "Voice note transcribed and saved to recent moments.",
       });
     } catch (err) {
       setNoteNotice({
@@ -1302,10 +1338,7 @@ export function HomeView({
   }, [loadingData, onConsumedSharedNote, sharedNoteText]);
 
   const memoryCount = profile.memory_count ?? profile.memory_snippets.length;
-  const daysSinceLastCall = useMemo(
-    () => getDaysSince(profile.last_call_at),
-    [profile.last_call_at]
-  );
+  const daysSinceLastCall = useMemo(() => getDaysSince(latestCallAt), [latestCallAt]);
   const showOverdueNudge =
     !loadingData &&
     openCount > 0 &&
@@ -1336,7 +1369,9 @@ export function HomeView({
           {profiles.map((person, index) => {
             const active = person.id === profile.id;
             const swatchIdx = getMemberSwatchIndex(index);
-            const daysAgo = getDaysSince(person.last_call_at);
+            const effectiveLastCall =
+              person.id === profile.id ? latestCallAt : person.last_call_at;
+            const daysAgo = getDaysSince(effectiveLastCall);
             const { tone, fraction } = getRingFreshness(daysAgo);
             const dashOffset = AVATAR_RING_CIRCUMFERENCE * (1 - fraction);
             const statusText =
@@ -1462,8 +1497,8 @@ export function HomeView({
               {profile.relationship ? <span>{profile.relationship}</span> : null}
               <span>{langName}</span>
               <span>
-                {profile.last_call_at
-                  ? `Last call ${formatDateTime(profile.last_call_at)}`
+                {latestCallAt
+                  ? `Last call ${formatDateTime(latestCallAt)}`
                   : "No call logged yet"}
               </span>
               {memoryCount > 0 ? (
@@ -2135,17 +2170,23 @@ export function HomeView({
               <button
                 type="button"
                 className="pb-btn pb-btn-cobalt pb-btn-shadow"
-                onClick={callCard ? handleReadAloud : handleGenerateCallCard}
+                onClick={() => {
+                  if (callCard) {
+                    document
+                      .getElementById("section-call-card")
+                      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  } else {
+                    handleGenerateCallCard();
+                  }
+                }}
                 disabled={
                   loadingData ||
                   generatingCard ||
-                  readingAloud ||
-                  savingScript ||
-                  (callCard !== null && speakersLoading)
+                  savingScript
                 }
-                aria-busy={generatingCard || readingAloud}
+                aria-busy={generatingCard}
               >
-                {generatingCard || readingAloud ? (
+                {generatingCard ? (
                   <>
                     <Loader2
                       size={18}
@@ -2153,14 +2194,12 @@ export function HomeView({
                       className="spinner"
                       aria-hidden="true"
                     />
-                    <span>
-                      {generatingCard ? "Generating…" : "Preparing audio…"}
-                    </span>
+                    <span>Generating…</span>
                   </>
                 ) : (
                   <>
-                    <Volume2 size={18} strokeWidth={2} aria-hidden="true" />
-                    <span>{callCard ? "Read card aloud" : "Generate card"}</span>
+                    <PhoneCall size={18} strokeWidth={2} aria-hidden="true" />
+                    <span>{callCard ? "View call card" : "Generate card"}</span>
                   </>
                 )}
               </button>

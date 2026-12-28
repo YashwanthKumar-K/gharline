@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import uuid
 from pathlib import Path
@@ -536,6 +537,39 @@ class LoadSampleVoiceNoteRequest(BaseModel):
     profile_id: str | None = None
 
 
+_ITEM_STOPWORDS: frozenset[str] = frozenset(
+    {"the", "a", "an", "to", "for", "of", "on", "in", "at", "about", "and", "or", "is", "are", "ask", "check"}
+)
+
+
+def _item_tokens(title: str) -> tuple[str, frozenset[str]]:
+    words = re.findall(r"[a-z0-9]+", (title or "").lower())
+    normalized = " ".join(words)
+    meaningful = frozenset(w for w in words if w not in _ITEM_STOPWORDS) or frozenset(words)
+    return normalized, meaningful
+
+
+def _is_duplicate_open_item(
+    title_en: str,
+    seen_exact: set[str],
+    seen_tokens: list[frozenset[str]],
+) -> bool:
+    norm, tokens = _item_tokens(title_en)
+    if not norm:
+        return True
+    if norm in seen_exact:
+        return True
+    if len(tokens) >= 2:
+        for existing in seen_tokens:
+            if not existing:
+                continue
+            overlap = len(tokens & existing)
+            union = len(tokens | existing)
+            if union > 0 and (overlap / union) >= 0.75:
+                return True
+    return False
+
+
 def _process_voice_note_record(
     conn: sqlite3.Connection,
     *,
@@ -588,6 +622,19 @@ def _process_voice_note_record(
     raw_items: list[dict[str, Any]] = extracted.get("open_items") or []
 
     created_items: list[dict[str, Any]] = []
+    skipped_duplicates = 0
+    existing_open_rows = conn.execute(
+        "SELECT title_en FROM open_items WHERE profile_id = ? AND status = 'open'",
+        (profile["id"],),
+    ).fetchall()
+    seen_exact: set[str] = set()
+    seen_tokens: list[frozenset[str]] = []
+    for existing_row in existing_open_rows:
+        norm, toks = _item_tokens(str(existing_row["title_en"] or ""))
+        if norm:
+            seen_exact.add(norm)
+            seen_tokens.append(toks)
+
     with conn:
         _record_llm_usage(
             conn, operation="extract_moments_and_items", usage=llm_usage, commit=False
@@ -615,6 +662,13 @@ def _process_voice_note_record(
             ),
         )
         for item in raw_items:
+            title_en = str(item["title_en"]).strip()
+            if _is_duplicate_open_item(title_en, seen_exact, seen_tokens):
+                skipped_duplicates += 1
+                continue
+            norm, toks = _item_tokens(title_en)
+            seen_exact.add(norm)
+            seen_tokens.append(toks)
             item_id = str(uuid.uuid4())
             item_kind = item.get("item_kind") or "follow_up"
             if item_kind not in ALLOWED_ITEM_KINDS:
@@ -630,7 +684,7 @@ def _process_voice_note_record(
                 (
                     item_id,
                     profile["id"],
-                    str(item["title_en"]).strip(),
+                    title_en,
                     (str(item["title_te"]).strip() if item.get("title_te") else None),
                     item_kind,
                     note_id,
@@ -651,6 +705,7 @@ def _process_voice_note_record(
         "voice_note": _serialize_voice_note(note_row),
         "open_items": created_items,
         "moments": moments,
+        "skipped_duplicates": skipped_duplicates,
     }
 
 

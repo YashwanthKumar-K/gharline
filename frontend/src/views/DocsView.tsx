@@ -188,6 +188,116 @@ interface AudioState {
   autoPlaySignal: number;
 }
 
+function formatInrAmount(raw: string | null | undefined): string {
+  const cleaned = (raw || "").trim();
+  if (!cleaned) return "Not specified";
+  if (cleaned.includes("₹") || /\b(?:rs\.?|inr)\b/i.test(cleaned)) {
+    return cleaned;
+  }
+  if (/^\d[\d,]*(?:\.\d+)?$/.test(cleaned)) {
+    return `₹${cleaned}`;
+  }
+  return cleaned;
+}
+
+type OcrBlock =
+  | { kind: "text"; text: string }
+  | { kind: "table"; rows: string[][] };
+
+function parseOcrBlocks(raw: string): OcrBlock[] {
+  const tableRegex = /<table[\s\S]*?<\/table>/gi;
+  const blocks: OcrBlock[] = [];
+  let cursor = 0;
+
+  for (const match of raw.matchAll(tableRegex)) {
+    const start = match.index ?? 0;
+    const before = raw.slice(cursor, start).trim();
+    if (before) {
+      blocks.push({ kind: "text", text: before });
+    }
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(match[0], "text/html");
+      const rows: string[][] = [];
+      for (const tr of Array.from(doc.querySelectorAll("tr"))) {
+        const cells = Array.from(tr.querySelectorAll("th, td")).map((cell) =>
+          (cell.textContent || "").replace(/\s+/g, " ").trim()
+        );
+        if (cells.some(Boolean)) rows.push(cells);
+      }
+      if (rows.length > 0) {
+        blocks.push({ kind: "table", rows });
+      } else {
+        blocks.push({ kind: "text", text: match[0] });
+      }
+    } catch {
+      blocks.push({ kind: "text", text: match[0] });
+    }
+    cursor = start + match[0].length;
+  }
+
+  const tail = raw.slice(cursor).trim();
+  if (tail) {
+    blocks.push({ kind: "text", text: tail });
+  }
+  return blocks;
+}
+
+function SafeOcrViewer({ raw }: { raw: string }) {
+  const blocks = useMemo(() => parseOcrBlocks(raw), [raw]);
+  const hasTable = blocks.some((b) => b.kind === "table");
+  return (
+    <div className="stack-4">
+      {blocks.map((block, idx) =>
+        block.kind === "table" ? (
+          <div key={idx} style={{ overflowX: "auto" }}>
+            <table className="docs-fields-table">
+              <tbody>
+                {block.rows.map((cells, rIdx) => (
+                  <tr key={rIdx}>
+                    {cells.map((cell, cIdx) =>
+                      rIdx === 0 ? (
+                        <th key={cIdx} scope="col">
+                          {cell}
+                        </th>
+                      ) : (
+                        <td key={cIdx} className="docs-wrap-anywhere">
+                          {cell}
+                        </td>
+                      )
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p
+            key={idx}
+            className="type-body-medium m0 docs-wrap-anywhere"
+            style={{ whiteSpace: "pre-wrap" }}
+          >
+            {block.text}
+          </p>
+        )
+      )}
+      {hasTable ? (
+        <details>
+          <summary className="type-label-medium muted" style={{ cursor: "pointer" }}>
+            View raw OCR text
+          </summary>
+          <pre
+            className="docs-ocr-pre mono-data"
+            style={{ marginTop: "var(--space-2)" }}
+          >
+            {raw}
+          </pre>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
 export function DocsView({
   activeProfile,
   profiles,
@@ -829,8 +939,9 @@ export function DocsView({
       fields.summary_title ||
       fields.issuer ||
       `${DOC_KIND_LABELS[selectedDoc.doc_kind]}: ${selectedDoc.original_filename}`;
+    const formattedAmount = formatInrAmount(fields.amount_inr);
     const titleEn = fields.amount_inr
-      ? `Verify ${baseLabel} (${fields.amount_inr})`
+      ? `Verify ${baseLabel} (${formattedAmount})`
       : `Verify ${baseLabel}`;
     try {
       await addDocumentFollowUp(selectedDoc.id, {
@@ -1365,9 +1476,7 @@ export function DocsView({
                     </span>
                   </Banner>
                 ) : selectedDoc.raw_ocr_text ? (
-                  <pre className="docs-ocr-pre mono-data">
-                    {selectedDoc.raw_ocr_text}
-                  </pre>
+                  <SafeOcrViewer raw={selectedDoc.raw_ocr_text} />
                 ) : (
                   <p className="type-body-medium m0 muted">
                     No raw OCR text was returned for this document.
@@ -1461,8 +1570,7 @@ export function DocsView({
                           <tr>
                             <th scope="row">Amount</th>
                             <td className="mono-data">
-                              {selectedDoc.extracted_fields.amount_inr ||
-                                "Not specified"}
+                              {formatInrAmount(selectedDoc.extracted_fields.amount_inr)}
                             </td>
                           </tr>
                           <tr>
