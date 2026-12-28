@@ -484,6 +484,32 @@ export function KolamMotif({
         style={{ pointerEvents: "none" }}
       >
         <g>
+          {/* Faint ghost guide of the full kolam so 0/4 reads clearly as a progress meter */}
+          {!isFullBloom ? (
+            <g
+              className="kolam-progress-ghost"
+              data-layer="ghost"
+              fill="none"
+              stroke={isBanner ? "rgba(255, 255, 255, 0.24)" : "currentColor"}
+              strokeOpacity={isBanner ? 1 : 0.16}
+              strokeWidth={isBanner ? 1.35 : 1.15}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeDasharray="3 5"
+            >
+              {PETAL_PATHS.map((d, idx) => (
+                <path key={`ghost-petal-${idx}`} d={d} />
+              ))}
+              {SIKKU_PATHS.map((d, idx) => (
+                <path key={`ghost-sikku-${idx}`} d={d} />
+              ))}
+              {CURL_PATHS.map((d, idx) => (
+                <path key={`ghost-curl-${idx}`} d={d} />
+              ))}
+              <path d={HALO_PATH} />
+            </g>
+          ) : null}
+
           {/* Proportional lotus petals (0..8) — omit .kolam-line/.kolam-petal so reduced-motion keeps bloom static */}
           {PETAL_PATHS.slice(0, revealedSectorCount).map((d, idx) => (
             <path
