@@ -139,8 +139,8 @@ export function PrivacyPolicyView({ onBack }: LegalPageProps) {
           <span>Call-recording consent &amp; default audio deletion</span>
         </h2>
         <p className="type-body-medium m0 prose-measure">
-          Uploading a call recording in Layer 3 — including the built-in sample
-          call and files arriving via Android Share Sheet — requires explicit
+          Uploading a call recording in Layer 3 (including the built-in sample
+          call and files arriving via Android Share Sheet) requires explicit
           two-party consent confirmation (
           <code className="mono-data">consent_confirmed=true</code>), enforced
           by both API validation and a SQLite{" "}
@@ -175,7 +175,7 @@ export function PrivacyPolicyView({ onBack }: LegalPageProps) {
           <code className="mono-data">TTS_PROVIDER=public</code>) with
           server-side rate limits and an optional spend cap. Do not upload real
           private bills, medical records, or personal call recordings to a
-          shared demo — use sample data only.
+          shared demo, so please use sample data only.
         </p>
       </section>
 
@@ -241,7 +241,7 @@ export function TermsView({ onBack }: LegalPageProps) {
       <section className="stack-2">
         <h2 className="type-title-medium m0 row-wrap">
           <AlertTriangle size={20} strokeWidth={2} aria-hidden="true" />
-          <span>Reading aid only — verify critical details</span>
+          <span>Reading aid only. Always verify critical details.</span>
         </h2>
         <p className="type-body-medium m0 prose-measure">
           Call cards, transcripts, auto-debriefs, bill explanations, and
@@ -271,7 +271,7 @@ export function TermsView({ onBack }: LegalPageProps) {
           When running in hosted demo mode (
           <code className="mono-data">DEMO_MODE=true</code>), the backend
           enforces per-hour rate limits, optional demo passcodes, and optional
-          spend caps. Use sample data only — never upload real private bills,
+          spend caps. Use sample data only, and never upload real private bills,
           prescriptions, or personal call recordings to a shared sandbox.
         </p>
       </section>

@@ -788,7 +788,7 @@ export function DocsView({
       setUploadNotice({
         tone: "success",
         text: created.cache_hit
-          ? "Matched a saved document — reused cached explanation (₹0.00)."
+          ? "Matched a saved document and reused the cached explanation (₹0.00)."
           : isPollingStatus(created.job_status)
             ? "Document submitted for parsing. Polling status every 4s."
             : "Document explanation ready.",
@@ -1091,7 +1091,7 @@ export function DocsView({
         ) : (
           <div className="row-wrap">
             <span className="type-body-small muted">
-              No family profile selected — explanations default to English.
+              No family profile selected, so explanations default to English.
             </span>
             <button
               type="button"

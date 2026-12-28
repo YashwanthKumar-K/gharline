@@ -272,7 +272,7 @@ export function App() {
         } else if (meta) {
           const combined = [meta.title, meta.text, meta.url]
             .filter(Boolean)
-            .join(" — ")
+            .join(" - ")
             .trim();
           if (combined) {
             setSharedNoteText(combined);
@@ -710,7 +710,7 @@ export function App() {
               className="type-body-medium muted m0"
               style={{ marginBottom: "var(--space-4)" }}
             >
-              GharLine helps you prepare for, and follow up after, calls home — in their language.
+              GharLine helps you prepare for calls home and follow up after, in their language.
             </p>
 
             <PwaInstallCard
@@ -742,7 +742,7 @@ export function App() {
                   <div className="stack-2">
                     <span>
                       Shared sandbox running on public models with server-side rate limits
-                      {demoMaxSpendInr !== null ? ` and a ₹${demoMaxSpendInr.toFixed(0)} spend cap` : ""}. Use sample data only — never upload real private bills or calls.
+                      {demoMaxSpendInr !== null ? ` and a ₹${demoMaxSpendInr.toFixed(0)} spend cap` : ""}. Use sample data only. Please do not upload real private bills or calls.
                     </span>
                     {demoPasscodeRequired ? (
                       <div className="row-wrap" style={{ alignItems: "center", gap: "var(--space-2)" }}>

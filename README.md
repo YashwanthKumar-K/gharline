@@ -2,9 +2,9 @@
 
 GharLine is a multilingual family coordination workspace built on Sarvam APIs to help families prepare for phone calls, capture what was decided, keep per-relative memory, explain bills and notices, and stay consistent with honest call reminders.
 
-**Live demo:** [https://gharline.onrender.com/](https://gharline.onrender.com/) *(shared sandbox running public models with server-side rate limits and a spend cap — use synthetic sample data only; never upload real private bills or calls).*
+**Live demo:** [https://gharline.onrender.com/](https://gharline.onrender.com/) *(shared sandbox on public models with rate limits and a spend cap. Use sample data only and never upload real private bills or calls).*
 
-## Current Status — All 5 Layers Live
+## Current Status: All 5 Layers Live
 
 1. **Layer 1 (Live):** Voice/text note -> open items -> call card read aloud (`bulbul:v4-flash` with disk caching) -> post-call debrief
 2. **Layer 2 (Live):** Multi-person family profiles, memory snippets, optional phone number (`tel:` call link), and 11 major Indian languages
@@ -94,11 +94,11 @@ The service worker (`frontend/public/sw.js`) caches only the static app shell (`
 
 `sample_data/` contains **100% synthetic, fabricated files** with zero real PII, wired directly to one-click **Try sample** buttons in the UI:
 
-- `sample_data/bills/sample_electricity_bill.png` — Fake utility `DEMO POWER CORP (SAMPLE)`, consumer ID `DEMO-000-4821`, `312 kWh`, `₹1,428.50`, due `05 Jan 2027`, late fee `₹50` (`scripts/generate_sample_bills.py`).
-- `sample_data/bills/sample_clinic_prescription.png` — Fake clinic `Sample Community Clinic`, `Sample Patient A`, `Tab. Metformin 500mg — 1-0-1 after food`, `Tab. Amlodipine 5mg — 1-0-0 morning`, follow-up `12 Jan 2027`.
-- `sample_data/audio/sample_voice_note_tenglish.mp3` — Synthetic `te-IN` voice note (~10s) for Call desk STT + open-item extraction (`scripts/generate_sample_audio.py`).
-- `sample_data/audio/sample_voice_note_hinglish.mp3` — Synthetic `hi-IN` voice note (~9s) for Call desk STT + open-item extraction.
-- `sample_data/audio/sample_call_2speaker_en.mp3` — Synthetic 2-speaker `en-IN` call (~28s) for consented Batch STT diarization + auto-debrief.
+- `sample_data/bills/sample_electricity_bill.png`: Fake utility `DEMO POWER CORP (SAMPLE)`, consumer ID `DEMO-000-4821`, `312 kWh`, `₹1,428.50`, due `05 Jan 2027`, late fee `₹50` (`scripts/generate_sample_bills.py`).
+- `sample_data/bills/sample_clinic_prescription.png`: Fake clinic `Sample Community Clinic`, `Sample Patient A`, `Tab. Metformin 500mg (1-0-1 after food)`, `Tab. Amlodipine 5mg (1-0-0 morning)`, follow-up `12 Jan 2027`.
+- `sample_data/audio/sample_voice_note_tenglish.mp3`: Synthetic `te-IN` voice note (~10s) for Call desk STT + open-item extraction (`scripts/generate_sample_audio.py`).
+- `sample_data/audio/sample_voice_note_hinglish.mp3`: Synthetic `hi-IN` voice note (~9s) for Call desk STT + open-item extraction.
+- `sample_data/audio/sample_call_2speaker_en.mp3`: Synthetic 2-speaker `en-IN` call (~28s) for consented Batch STT diarization + auto-debrief.
 
 ## Estimated PAYG Cost Rates (INR, excl. GST)
 
@@ -157,7 +157,7 @@ Without `SARVAM_API_KEY`, the UI still boots cleanly with an `"API key not confi
 
 ## Hosting a Live Demo (Keeping Your Key Hidden)
 
-Never commit or bundle `SARVAM_API_KEY` inside the repo or frontend JS — anyone who runs `git clone` or opens DevTools can read it. To let judges or testers try GharLine using your credits safely, deploy the included multi-stage `Dockerfile` (single origin: FastAPI serves both `frontend/dist` and `/api/*` with `ffmpeg` installed) to any container host (Render, Railway, Fly.io, or Google Cloud Run):
+Never commit or bundle `SARVAM_API_KEY` inside the repo or frontend JS. Anyone who clones the repo or opens DevTools can read it. To let judges or testers try GharLine using your credits safely, deploy the included multi-stage `Dockerfile` (single origin: FastAPI serves both `frontend/dist` and `/api/*` with `ffmpeg` installed) to any container host (Render, Railway, Fly.io, or Google Cloud Run):
 
 ```bash
 docker build -t gharline .
@@ -195,18 +195,18 @@ If you keep an optional local `private_eval/leak_blocklist.txt` (gitignored, one
 
 ## Repository Layout
 
-- `backend/config.py` — loads `.env` first and exposes validated settings (incl. `DEMO_*` flags)
-- `backend/demo_guard.py` — opt-in hosted demo middleware (passcode, INR spend cap, per-IP rate limit)
-- `backend/db.py` — SQLite WAL helper and idempotent migrations (`v1`–`v6`)
-- `backend/languages.py` — 11-language metadata and curated speaker registry
-- `backend/media.py` — `ffmpeg`/`ffprobe` validation and 16 kHz WAV conversion
-- `backend/telemetry.py` — PAYG INR cost estimation and event logging
-- `backend/services/ics_export.py` — pure-stdlib RFC 5545 `.ics` generator and timezone helpers
-- `backend/routes/` — REST routes (`health`, `profiles`, `core_loop`, `recordings`, `documents`, `reminders`)
-- `backend/sarvam/` — Sarvam SDK wrappers (`client`, `stt`, `llm`, `translate`, `doc_ai`, `tts_provider`, `tts_public`, `tts_beta.example`)
-- `frontend/` — React + TypeScript + Vite installable web app
-- `sample_data/bills/` — fabricated, watermarked sample PNGs for Document AI testing
-- `sample_data/audio/` — fabricated `bulbul:v4-flash` voice notes and 2-speaker call clip
-- `scripts/` — sample bill/audio generators, smoke checks, and `leak_scan.py`
-- `tests/` — deterministic test suites for migrations, Layers 1–5, phone contact, sample audio, demo guardrails, and security/launch checks
-- `Dockerfile` / `.dockerignore` — single-origin production image (Node build -> Python 3.11 + `ffmpeg`)
+- `backend/config.py`: loads `.env` first and exposes validated settings (incl. `DEMO_*` flags)
+- `backend/demo_guard.py`: opt-in hosted demo middleware (passcode, INR spend cap, per-IP rate limit)
+- `backend/db.py`: SQLite WAL helper and idempotent migrations (`v1`–`v6`)
+- `backend/languages.py`: 11-language metadata and curated speaker registry
+- `backend/media.py`: `ffmpeg`/`ffprobe` validation and 16 kHz WAV conversion
+- `backend/telemetry.py`: PAYG INR cost estimation and event logging
+- `backend/services/ics_export.py`: pure-stdlib RFC 5545 `.ics` generator and timezone helpers
+- `backend/routes/`: REST routes (`health`, `profiles`, `core_loop`, `recordings`, `documents`, `reminders`)
+- `backend/sarvam/`: Sarvam SDK wrappers (`client`, `stt`, `llm`, `translate`, `doc_ai`, `tts_provider`, `tts_public`, `tts_beta.example`)
+- `frontend/`: React + TypeScript + Vite installable web app
+- `sample_data/bills/`: fabricated, watermarked sample PNGs for Document AI testing
+- `sample_data/audio/`: fabricated `bulbul:v4-flash` voice notes and 2-speaker call clip
+- `scripts/`: sample bill/audio generators, smoke checks, and `leak_scan.py`
+- `tests/`: deterministic test suites for migrations, Layers 1–5, phone contact, sample audio, demo guardrails, and security/launch checks
+- `Dockerfile` / `.dockerignore`: single-origin production image (Node build -> Python 3.11 + `ffmpeg`)

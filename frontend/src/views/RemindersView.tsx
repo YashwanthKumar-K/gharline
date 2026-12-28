@@ -802,7 +802,7 @@ export function RemindersView({
                     type="text"
                     className="m3-input"
                     maxLength={160}
-                    placeholder="Call Amma — Sunday catch-up"
+                    placeholder="Call Amma: Sunday catch-up"
                     value={title}
                     disabled={saving || !isOnline}
                     onChange={(e) => setTitle(e.target.value)}
@@ -867,7 +867,7 @@ export function RemindersView({
                     }
                   >
                     <option value="ics_calendar">
-                      Calendar (.ics) — recommended
+                      Calendar (.ics, recommended)
                     </option>
                     <option value="in_app_notice">
                       In-app notice (open tab only)

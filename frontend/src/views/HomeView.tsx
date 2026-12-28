@@ -1400,7 +1400,7 @@ export function HomeView({
                 type="button"
                 className="avatar-ring-btn"
                 aria-pressed={active}
-                aria-label={`${person.display_name}${person.relationship ? ` (${person.relationship})` : ""} — ${statusText}, ${daysAria}`}
+                aria-label={`${person.display_name}${person.relationship ? ` (${person.relationship})` : ""}, ${statusText}, ${daysAria}`}
                 onClick={() => onSelectProfile(person.id)}
               >
                 <span className={`avatar-ring-wrap avatar-ring-${tone}`}>
