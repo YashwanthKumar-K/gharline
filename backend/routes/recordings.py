@@ -46,6 +46,15 @@ ALLOWED_ITEM_KINDS: frozenset[str] = frozenset(
 )
 _TRUTHY_FORM_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
 
+SAMPLE_CALL_RECORDINGS: dict[str, dict[str, Any]] = {
+    "two_speaker_en": {
+        "filename": "sample_call_2speaker_en.mp3",
+        "language_code": "en-IN",
+        "mode": "codemix",
+        "num_speakers_hint": 2,
+    },
+}
+
 _POLL_LOCK = threading.Lock()
 _LAST_POLL_MONOTONIC: dict[str, float] = {}
 
@@ -453,6 +462,143 @@ class ApplyDebriefRequest(BaseModel):
     new_memories: list[str] | None = None
 
 
+class LoadSampleCallRequest(BaseModel):
+    sample_key: str
+    profile_id: str | None = None
+    consent_confirmed: bool = False
+    delete_audio_after: bool | None = None
+    consent_note: str = ""
+
+
+def _ingest_call_recording_bytes(
+    conn: sqlite3.Connection,
+    *,
+    profile: dict[str, Any],
+    payload: bytes,
+    ext: str,
+    lang_code: str,
+    mode: str,
+    num_speakers_hint: int,
+    delete_audio_after: bool,
+    consent_note: str,
+    is_sample: bool,
+) -> Any:
+    profile_lang = profile["language_code"] or DEFAULT_LANGUAGE_CODE
+    recording_id = str(uuid.uuid4())
+    calls_dir = get_calls_dir()
+    raw_path = calls_dir / f"raw_{recording_id}{ext}"
+    wav_path = calls_dir / f"call_{recording_id}.wav"
+
+    raw_path.write_bytes(payload)
+    try:
+        wav_path, duration_sec = prepare_call_audio_wav(raw_path, wav_path)
+    except MediaValidationError as exc:
+        _safe_unlink(raw_path)
+        _safe_unlink(wav_path)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    finally:
+        _safe_unlink(raw_path)
+
+    settings = get_settings(require_api_key=False)
+    if (
+        settings.demo_mode
+        and duration_sec is not None
+        and duration_sec > settings.demo_max_call_seconds
+    ):
+        _safe_unlink(wav_path)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Hosted demo caps call recordings at {int(settings.demo_max_call_seconds)} seconds. "
+                "Trim the clip or run locally with your own key."
+            ),
+        )
+
+    now = utc_now_iso()
+    conn.execute(
+        """
+        INSERT INTO call_recordings (
+            id, profile_id, consent_confirmed, consent_confirmed_at, consent_note,
+            delete_audio_after, audio_path, audio_deleted_at, duration_sec,
+            num_speakers_hint, provider_job_id, job_status, error_message,
+            stt_model, speaker_labels_json, is_sample, created_at, completed_at
+        ) VALUES (?, ?, 1, ?, ?, ?, ?, NULL, ?, ?, NULL, 'uploaded', NULL, ?, '{}', ?, ?, NULL)
+        """,
+        (
+            recording_id,
+            profile["id"],
+            now,
+            consent_note,
+            1 if delete_audio_after else 0,
+            str(wav_path),
+            duration_sec,
+            num_speakers_hint,
+            STT_MODEL_ID,
+            1 if is_sample else 0,
+            now,
+        ),
+    )
+    conn.commit()
+
+    try:
+        provider_job_id = submit_diarization_job(
+            wav_path,
+            language_code=lang_code,
+            mode=mode,
+            num_speakers=num_speakers_hint,
+        )
+    except Exception as exc:
+        err_msg = _sanitize_error_message(
+            exc, "Could not submit call recording for Batch STT diarization."
+        )
+        with conn:
+            conn.execute(
+                "UPDATE call_recordings SET job_status = 'failed', error_message = ? WHERE id = ?",
+                (err_msg, recording_id),
+            )
+            record_event(
+                conn,
+                layer=3,
+                product_pillar="stt_batch",
+                model_id=STT_MODEL_ID,
+                operation="submit_diarization_job",
+                units={"seconds": duration_sec or 0.0, "mode": mode},
+                estimated_inr=0.0,
+                cache_hit=False,
+                status="error",
+                error_code=type(exc).__name__,
+                commit=False,
+            )
+        failed_row = conn.execute(
+            "SELECT * FROM call_recordings WHERE id = ?", (recording_id,)
+        ).fetchone()
+        return JSONResponse(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            content={
+                "detail": err_msg,
+                "recording": _serialize_recording(
+                    failed_row, language_code=profile_lang
+                ),
+            },
+        )
+
+    conn.execute(
+        """
+        UPDATE call_recordings
+        SET provider_job_id = ?, job_status = 'submitted', error_message = NULL
+        WHERE id = ?
+        """,
+        (provider_job_id, recording_id),
+    )
+    conn.commit()
+    _mark_polled_now(recording_id)
+
+    row = conn.execute(
+        "SELECT * FROM call_recordings WHERE id = ?", (recording_id,)
+    ).fetchone()
+    return _serialize_recording(row, language_code=profile_lang)
+
+
 @router.post("/call-recordings", status_code=status.HTTP_201_CREATED)
 async def create_call_recording(
     request: Request,
@@ -541,104 +687,75 @@ async def create_call_recording(
             detail="Uploaded audio file is empty.",
         )
 
-    recording_id = str(uuid.uuid4())
-    calls_dir = get_calls_dir()
-    raw_path = calls_dir / f"raw_{recording_id}{ext}"
-    wav_path = calls_dir / f"call_{recording_id}.wav"
-
-    raw_path.write_bytes(payload)
-    try:
-        wav_path, duration_sec = prepare_call_audio_wav(raw_path, wav_path)
-    except MediaValidationError as exc:
-        _safe_unlink(raw_path)
-        _safe_unlink(wav_path)
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    finally:
-        _safe_unlink(raw_path)
-
-    now = utc_now_iso()
-    conn.execute(
-        """
-        INSERT INTO call_recordings (
-            id, profile_id, consent_confirmed, consent_confirmed_at, consent_note,
-            delete_audio_after, audio_path, audio_deleted_at, duration_sec,
-            num_speakers_hint, provider_job_id, job_status, error_message,
-            stt_model, speaker_labels_json, is_sample, created_at, completed_at
-        ) VALUES (?, ?, 1, ?, ?, ?, ?, NULL, ?, ?, NULL, 'uploaded', NULL, ?, '{}', ?, ?, NULL)
-        """,
-        (
-            recording_id,
-            profile["id"],
-            now,
-            consent_note,
-            1 if delete_audio_after else 0,
-            str(wav_path),
-            duration_sec,
-            num_speakers_hint,
-            STT_MODEL_ID,
-            1 if is_sample else 0,
-            now,
-        ),
+    return _ingest_call_recording_bytes(
+        conn,
+        profile=profile,
+        payload=payload,
+        ext=ext,
+        lang_code=lang_code,
+        mode=mode,
+        num_speakers_hint=num_speakers_hint,
+        delete_audio_after=delete_audio_after,
+        consent_note=consent_note,
+        is_sample=is_sample,
     )
-    conn.commit()
 
-    try:
-        provider_job_id = submit_diarization_job(
-            wav_path,
-            language_code=lang_code,
-            mode=mode,
-            num_speakers=num_speakers_hint,
-        )
-    except Exception as exc:
-        err_msg = _sanitize_error_message(
-            exc, "Could not submit call recording for Batch STT diarization."
-        )
-        with conn:
-            conn.execute(
-                "UPDATE call_recordings SET job_status = 'failed', error_message = ? WHERE id = ?",
-                (err_msg, recording_id),
-            )
-            record_event(
-                conn,
-                layer=3,
-                product_pillar="stt_batch",
-                model_id=STT_MODEL_ID,
-                operation="submit_diarization_job",
-                units={"seconds": duration_sec or 0.0, "mode": mode},
-                estimated_inr=0.0,
-                cache_hit=False,
-                status="error",
-                error_code=type(exc).__name__,
-                commit=False,
-            )
-        failed_row = conn.execute(
-            "SELECT * FROM call_recordings WHERE id = ?", (recording_id,)
-        ).fetchone()
-        return JSONResponse(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            content={
-                "detail": err_msg,
-                "recording": _serialize_recording(
-                    failed_row, language_code=profile_lang
-                ),
-            },
+
+@router.post("/call-recordings/load-sample", status_code=status.HTTP_201_CREATED)
+def load_sample_call_recording(
+    body: LoadSampleCallRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> Any:
+    """Submit a synthetic 2-speaker call clip from `sample_data/audio/` for diarization."""
+    if not body.consent_confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Explicit two-party verbal consent is required before uploading or "
+                "processing a call recording."
+            ),
         )
 
-    conn.execute(
-        """
-        UPDATE call_recordings
-        SET provider_job_id = ?, job_status = 'submitted', error_message = NULL
-        WHERE id = ?
-        """,
-        (provider_job_id, recording_id),
+    sample_key = (body.sample_key or "").strip().lower()
+    spec = SAMPLE_CALL_RECORDINGS.get(sample_key)
+    if spec is None:
+        allowed = ", ".join(sorted(SAMPLE_CALL_RECORDINGS))
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported sample_key '{body.sample_key}'. Allowed: {allowed}.",
+        )
+
+    sample_path = REPO_ROOT / "sample_data" / "audio" / spec["filename"]
+    if not sample_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Sample audio '{spec['filename']}' is missing.",
+        )
+
+    consent_note = (body.consent_note or "Synthetic sample call").strip()
+    if len(consent_note) > 300:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="consent_note must be 300 characters or fewer.",
+        )
+
+    default_delete = get_settings(require_api_key=False).delete_audio_default
+    delete_audio_after = (
+        default_delete if body.delete_audio_after is None else bool(body.delete_audio_after)
     )
-    conn.commit()
-    _mark_polled_now(recording_id)
-
-    row = conn.execute(
-        "SELECT * FROM call_recordings WHERE id = ?", (recording_id,)
-    ).fetchone()
-    return _serialize_recording(row, language_code=profile_lang)
+    profile = resolve_profile(conn, body.profile_id)
+    return _ingest_call_recording_bytes(
+        conn,
+        profile=profile,
+        payload=sample_path.read_bytes(),
+        ext=sample_path.suffix.lower() or ".mp3",
+        lang_code=spec["language_code"],
+        mode=spec["mode"],
+        num_speakers_hint=int(spec["num_speakers_hint"]),
+        delete_audio_after=delete_audio_after,
+        consent_note=consent_note,
+        is_sample=True,
+    )
 
 
 @router.get("/call-recordings")

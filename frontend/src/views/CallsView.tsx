@@ -28,6 +28,7 @@ import {
   getCallRecording,
   getOpenItems,
   listCallRecordings,
+  loadSampleCallRecording,
   renameRecordingSpeakers,
   retryRecordingDebrief,
   toHtmlLang,
@@ -738,6 +739,47 @@ export function CallsView({
     ]
   );
 
+  const handleLoadSampleCall = useCallback(async () => {
+    if (!activeProfile || !consentConfirmed || isRecording || uploading) return;
+    setUploading(true);
+    setCaptureNotice({
+      tone: "info",
+      text: "Submitting synthetic 2-speaker sample call for diarization...",
+    });
+    try {
+      const created = await loadSampleCallRecording("two_speaker_en", {
+        profileId: activeProfile.id,
+        consentConfirmed: true,
+        deleteAudioAfter,
+        consentNote: consentNote.trim() || "Synthetic sample call",
+      });
+      if (!mountedRef.current) return;
+      setRecordings((prev) => [
+        created,
+        ...prev.filter((row) => row.id !== created.id),
+      ]);
+      setSelectedId(created.id);
+      setSelectedDetail(created);
+      setCaptureNotice({
+        tone: "success",
+        text: "Synthetic sample call submitted for speaker-separated transcription. Polling status every 4s.",
+      });
+      setLiveAnnouncement("Synthetic sample call submitted.");
+      onDataChanged();
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setCaptureNotice({
+        tone: "error",
+        text:
+          err instanceof ApiError
+            ? err.message
+            : "Could not load sample call recording. Retry.",
+      });
+    } finally {
+      if (mountedRef.current) setUploading(false);
+    }
+  }, [activeProfile, consentConfirmed, consentNote, deleteAudioAfter, onDataChanged, isRecording, uploading]);
+
   // Step 2: Start local browser recording
   const handleStartRecording = async () => {
     if (!activeProfile || !consentConfirmed || isRecording || uploading) return;
@@ -1442,6 +1484,30 @@ export function CallsView({
                 </>
               )}
             </button>
+          </div>
+
+          <div className="docs-sample-strip">
+            <div className="row-wrap">
+              <span className="docs-status-badge docs-status-marigold">
+                <AlertTriangle size={16} strokeWidth={2.25} aria-hidden="true" />
+                <span>Sample data</span>
+              </span>
+              <span className="type-body-small muted">
+                Try a synthetic 2-speaker call (~28s) after confirming consent above:
+              </span>
+            </div>
+            <div className="docs-action-row">
+              <button
+                type="button"
+                className="pb-btn pb-btn-white"
+                disabled={gateLocked}
+                aria-busy={uploading}
+                onClick={handleLoadSampleCall}
+              >
+                <AudioLines size={18} strokeWidth={2.25} aria-hidden="true" />
+                <span>Try sample 2-speaker call</span>
+              </button>
+            </div>
           </div>
 
           {!consentConfirmed ? (

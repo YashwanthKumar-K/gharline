@@ -5,10 +5,10 @@ GharLine is a multilingual family coordination workspace built on Sarvam APIs to
 ## Current Status — All 5 Layers Live
 
 1. **Layer 1 (Live):** Voice/text note -> open items -> call card read aloud (`bulbul:v4-flash` with disk caching) -> post-call debrief
-2. **Layer 2 (Live):** Multi-person family profiles, memory snippets, and 11 major Indian languages
+2. **Layer 2 (Live):** Multi-person family profiles, memory snippets, optional phone number (`tel:` call link), and 11 major Indian languages
 3. **Layer 3 (Live):** Consented call recording -> speaker-separated transcript (`saaras:v4` Batch diarization) -> reviewable auto-debrief
 4. **Layer 4 (Live):** Bill/notice explainer (`sarvam-vision-v1` Document AI) with SHA-256 caching, plain-language explanation, read-aloud audio, and follow-up creation
-5. **Layer 5 (Live):** Installable web app (PWA) with honest RFC 5545 `.ics` calendar export and optional open-tab notifications
+5. **Layer 5 (Live):** Installable web app (PWA) with Web Share Target (`POST /share-target`), honest RFC 5545 `.ics` calendar export, optional open-tab notifications, and a quiet overdue nudge on the Call desk
 
 ## Sarvam Products Used
 
@@ -49,20 +49,26 @@ Note: Sarvam uses `od-IN` for Odia (not `or-IN`).
 
 ## Text-to-Speech Provider
 
-Uses `bulbul:v4-flash` by default; supports Sarvam's latest TTS model via an optional local, gitignored adapter implementing `TTSProvider`.
+Uses `bulbul:v4-flash` by default; supports Sarvam's latest TTS model via an optional local, gitignored adapter (`backend/sarvam/tts_beta_local.py`) implementing `TTSProvider`. Setting `TTS_PROVIDER=beta` without that local adapter raises a clear `RuntimeError` so cloners never hit silent failures. When `DEMO_MODE=true`, the server always forces `TTS_PROVIDER=public`.
 
 ## Privacy, Consent & Safety
 
-- **Consented call recordings (Layer 3):** Upload requires explicit `consent_confirmed=true` (enforced by both API validation and a SQLite `CHECK (consent_confirmed = 1)` constraint). Uploaded audio is deleted after transcription by default (`delete_audio_after=true`).
+- **Consented call recordings (Layer 3):** Upload (including the sample 2-speaker call and shared audio files) requires explicit `consent_confirmed=true` (enforced by both API validation and a SQLite `CHECK (consent_confirmed = 1)` constraint). Uploaded audio is deleted after transcription by default (`delete_audio_after=true`).
 - **Bill & notice reading aid (Layer 4):** Every document response carries a pinned disclaimer reminding users to verify amounts, due dates, account numbers, and medicine dosages against the original issuer or doctor. Raw OCR output (which can include `<table>` markup) is rendered strictly as escaped plain text, never injected as HTML.
+- **No secrets in git or frontend code:** `SARVAM_API_KEY` stays strictly in server environment variables (`.env` locally or host secrets in production) and is never committed or exposed to browsers.
 - **Local storage:** All SQLite data (`data/gharline.db`), cached audio (`data/audio/`), temporary recordings (`data/calls/`), and document uploads (`data/uploads/`) stay on disk and are gitignored. No account login or cloud database is included.
 
-## Honest Reminders & PWA Platform Matrix
+## Honest Reminders, Mobile Polish & PWA Matrix
 
 GharLine does **not** run a background push notification server. Reminders are delivered through two honest channels:
 
 - **Calendar export (`.ics`, recommended):** Standards-compliant RFC 5545 events (`DTSTART`/`DTEND` in UTC, optional `RRULE:FREQ=WEEKLY`, `VALARM` 10 minutes before) that import into Google Calendar, Apple Calendar, or Outlook for reliable offline OS alarms even when the browser is closed.
 - **In-app Notification (optional):** Uses the browser Notification API strictly on user opt-in and checks **only while the GharLine tab/app is open**.
+
+Mobile UX additions:
+- **Optional `phone_number` + `tel:` dial link:** Add a relative's number on the Family screen to get a one-tap `Call [Name]` link on both Family and the Call desk Cobalt Call Card (schema `v6`).
+- **Quiet overdue nudge:** Appears on the Call desk when a profile has open items and no call logged yet (or `>= 5` days since the last call).
+- **Android PWA Web Share Target:** `manifest.webmanifest` registers `POST /share-target`; the service worker (`frontend/public/sw.js`, cache `gharline-shell-v2`) stages shared audio into `Calls` (consent box still required), images/PDFs into `Bills`, and text/URLs into `Call desk` without auto-uploading.
 
 | Platform | Install | `.ics` Alarms (Closed App) | In-App Notice (Open Tab) |
 | --- | --- | --- | --- |
@@ -70,14 +76,17 @@ GharLine does **not** run a background push notification server. Reminders are d
 | Android Chrome | Browser install prompt | Supported (Google Calendar / OS) | Supported while app/tab is open |
 | iOS Safari | Share -> Add to Home Screen | Supported (Apple Calendar) | Limited; use `.ics` for reliable alarms |
 
-The service worker (`frontend/public/sw.js`) caches only the static app shell (`gharline-shell-v1`) and never caches `/api/*` responses.
+The service worker (`frontend/public/sw.js`) caches only the static app shell (`gharline-shell-v2`) and never caches `/api/*` responses.
 
 ## Synthetic Sample Data
 
-`sample_data/bills/` contains **100% synthetic, fabricated sample documents** generated locally with `scripts/generate_sample_bills.py` (Pillow). Every image bears a visible `SAMPLE DATA — FABRICATED` watermark and contains zero real PII:
+`sample_data/` contains **100% synthetic, fabricated files** with zero real PII, wired directly to one-click **Try sample** buttons in the UI:
 
-- `sample_data/bills/sample_electricity_bill.png` — Fake utility `DEMO POWER CORP (SAMPLE)`, consumer ID `DEMO-000-4821`, `312 kWh`, `₹1,428.50`, due `05 Jan 2027`, late fee `₹50`.
+- `sample_data/bills/sample_electricity_bill.png` — Fake utility `DEMO POWER CORP (SAMPLE)`, consumer ID `DEMO-000-4821`, `312 kWh`, `₹1,428.50`, due `05 Jan 2027`, late fee `₹50` (`scripts/generate_sample_bills.py`).
 - `sample_data/bills/sample_clinic_prescription.png` — Fake clinic `Sample Community Clinic`, `Sample Patient A`, `Tab. Metformin 500mg — 1-0-1 after food`, `Tab. Amlodipine 5mg — 1-0-0 morning`, follow-up `12 Jan 2027`.
+- `sample_data/audio/sample_voice_note_tenglish.mp3` — Synthetic `te-IN` voice note (~10s) for Call desk STT + open-item extraction (`scripts/generate_sample_audio.py`).
+- `sample_data/audio/sample_voice_note_hinglish.mp3` — Synthetic `hi-IN` voice note (~9s) for Call desk STT + open-item extraction.
+- `sample_data/audio/sample_call_2speaker_en.mp3` — Synthetic 2-speaker `en-IN` call (~28s) for consented Batch STT diarization + auto-debrief.
 
 ## Estimated PAYG Cost Rates (INR, excl. GST)
 
@@ -110,10 +119,16 @@ cp .env.example .env
 | `GHARLINE_DB_PATH` | `data/gharline.db` | Local SQLite database path |
 | `GHARLINE_DELETE_AUDIO_DEFAULT` | `true` | Delete uploaded call audio after processing by default |
 | `ENABLE_EVAL_LAB` | `false` | Gate optional local evaluation tooling |
+| `DEMO_MODE` | `false` | Enable hosted public-demo guardrails and force `TTS_PROVIDER=public` |
+| `DEMO_MAX_SPEND_INR` | `150` | Global SQLite telemetry cap (`429`) when `DEMO_MODE=true` |
+| `DEMO_RATE_LIMIT_PER_HOUR` | `20` | Per-IP sliding-window limit (`429`) on billable AI `POST` routes |
+| `DEMO_MAX_CALL_SECONDS` | `90` | Max call recording length (seconds) when `DEMO_MODE=true` |
+| `DEMO_PASSCODE` | *(empty)* | Optional shared `X-Demo-Passcode` header required when `DEMO_MODE=true` |
+| `GHARLINE_ALLOWED_ORIGINS` | *(empty)* | Comma-separated extra CORS origins for split deployments |
 
 ## Setup & Running Locally
 
-Requires Python 3.11+ and Node.js 20+.
+Requires **Python 3.11+**, **Node.js 20+**, and **`ffmpeg` / `ffprobe`** on `PATH` (used to normalize browser recordings and convert uploaded call audio to 16 kHz mono WAV).
 
 ```bash
 # Backend
@@ -126,10 +141,29 @@ npm install
 npm run dev
 ```
 
+Without `SARVAM_API_KEY`, the UI still boots cleanly with an `"API key not configured"` banner so you can inspect the workspace before adding your key.
+
+## Hosting a Live Demo (Keeping Your Key Hidden)
+
+Never commit or bundle `SARVAM_API_KEY` inside the repo or frontend JS — anyone who runs `git clone` or opens DevTools can read it. To let judges or testers try GharLine using your credits safely, deploy the included multi-stage `Dockerfile` (single origin: FastAPI serves both `frontend/dist` and `/api/*` with `ffmpeg` installed) to any container host (Render, Railway, Fly.io, or Google Cloud Run):
+
+```bash
+docker build -t gharline .
+docker run -p 8000:8000 \
+  -e SARVAM_API_KEY="your-key" \
+  -e DEMO_MODE=true \
+  -e DEMO_MAX_SPEND_INR=150 \
+  -e DEMO_RATE_LIMIT_PER_HOUR=20 \
+  -e DEMO_MAX_CALL_SECONDS=90 \
+  gharline
+```
+
+Set `SARVAM_API_KEY` strictly in your host's secret environment variables, optionally set `DEMO_PASSCODE` to restrict live calls to invited testers, and rotate your key if it was ever shared in chat or logs. On ephemeral free tiers, restarts reset SQLite cleanly (synthetic sample data remains ready to test).
+
 ## Tests, Build & Safety Checks
 
 ```bash
-# Backend tests (Layers 1–5)
+# Backend tests (migrations, Layers 1-5, phone contact, sample audio, demo guardrails)
 python -m pytest -v
 
 # Frontend typecheck & production build
@@ -149,8 +183,9 @@ If you keep an optional local `private_eval/leak_blocklist.txt` (gitignored, one
 
 ## Repository Layout
 
-- `backend/config.py` — loads `.env` first and exposes validated settings
-- `backend/db.py` — SQLite WAL helper and idempotent migrations (`v1`–`v5`)
+- `backend/config.py` — loads `.env` first and exposes validated settings (incl. `DEMO_*` flags)
+- `backend/demo_guard.py` — opt-in hosted demo middleware (passcode, INR spend cap, per-IP rate limit)
+- `backend/db.py` — SQLite WAL helper and idempotent migrations (`v1`–`v6`)
 - `backend/languages.py` — 11-language metadata and curated speaker registry
 - `backend/media.py` — `ffmpeg`/`ffprobe` validation and 16 kHz WAV conversion
 - `backend/telemetry.py` — PAYG INR cost estimation and event logging
@@ -159,5 +194,7 @@ If you keep an optional local `private_eval/leak_blocklist.txt` (gitignored, one
 - `backend/sarvam/` — Sarvam SDK wrappers (`client`, `stt`, `llm`, `translate`, `doc_ai`, `tts_provider`, `tts_public`, `tts_beta.example`)
 - `frontend/` — React + TypeScript + Vite installable web app
 - `sample_data/bills/` — fabricated, watermarked sample PNGs for Document AI testing
-- `scripts/` — sample bill generator, smoke checks, and `leak_scan.py`
-- `tests/` — deterministic test suites for migrations and Layers 1–5
+- `sample_data/audio/` — fabricated `bulbul:v4-flash` voice notes and 2-speaker call clip
+- `scripts/` — sample bill/audio generators, smoke checks, and `leak_scan.py`
+- `tests/` — deterministic test suites for migrations, Layers 1–5, phone contact, sample audio, and demo guardrails
+- `Dockerfile` / `.dockerignore` — single-origin production image (Node build -> Python 3.11 + `ffmpeg`)

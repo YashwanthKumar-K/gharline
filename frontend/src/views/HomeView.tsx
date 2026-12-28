@@ -29,6 +29,7 @@ import {
   getDebriefs,
   getOpenItems,
   getVoiceNotes,
+  loadSampleVoiceNote,
   readCallCardAloud,
   toHtmlLang,
   updateCallCardScript,
@@ -193,6 +194,9 @@ export function HomeView({
   // Voice/Text note composer
   const [noteText, setNoteText] = useState("");
   const [noteBusy, setNoteBusy] = useState(false);
+  const [loadingSampleNote, setLoadingSampleNote] = useState<
+    "tenglish" | "hinglish" | null
+  >(null);
   const [noteNotice, setNoteNotice] = useState<{
     tone: "success" | "error" | "info";
     text: string;
@@ -530,6 +534,39 @@ export function HomeView({
         text: err instanceof ApiError ? err.message : "Could not save note. Retry.",
       });
     } finally {
+      setNoteBusy(false);
+    }
+  };
+
+  const handleLoadSampleNote = async (sampleKey: "tenglish" | "hinglish") => {
+    if (noteBusy || loadingSampleNote) return;
+    setLoadingSampleNote(sampleKey);
+    setNoteBusy(true);
+    setNoteNotice({
+      tone: "info",
+      text: `Transcribing synthetic ${sampleKey === "tenglish" ? "Tenglish" : "Hinglish"} sample note…`,
+    });
+    try {
+      const result = await loadSampleVoiceNote(sampleKey, profile.id);
+      await refreshItemsAndNotes();
+      const added = result.open_items.length;
+      setNoteNotice({
+        tone: "success",
+        text:
+          added > 0
+            ? `Sample note transcribed. Added ${added} ${added === 1 ? "open item" : "open items"}.`
+            : "Sample note transcribed and saved to recent moments.",
+      });
+    } catch (err) {
+      setNoteNotice({
+        tone: "error",
+        text:
+          err instanceof ApiError
+            ? err.message
+            : "Could not load sample voice note. Retry.",
+      });
+    } finally {
+      setLoadingSampleNote(null);
       setNoteBusy(false);
     }
   };
@@ -1169,6 +1206,48 @@ export function HomeView({
                 </button>
               </div>
             </form>
+
+            <div className="docs-sample-strip">
+              <div className="row-wrap">
+                <span className="docs-status-badge docs-status-marigold">
+                  <AlertTriangle size={16} strokeWidth={2.25} aria-hidden="true" />
+                  <span>Sample data</span>
+                </span>
+                <span className="type-body-small muted">
+                  Try synthetic voice notes without a microphone:
+                </span>
+              </div>
+              <div className="docs-action-row">
+                <button
+                  type="button"
+                  className="pb-btn pb-btn-white"
+                  disabled={noteBusy || loadingSampleNote !== null}
+                  aria-busy={loadingSampleNote === "tenglish"}
+                  onClick={() => handleLoadSampleNote("tenglish")}
+                >
+                  {loadingSampleNote === "tenglish" ? (
+                    <Loader2 size={18} strokeWidth={2.25} className="spinner" aria-hidden="true" />
+                  ) : (
+                    <Volume2 size={18} strokeWidth={2.25} aria-hidden="true" />
+                  )}
+                  <span>Try Tenglish note</span>
+                </button>
+                <button
+                  type="button"
+                  className="pb-btn pb-btn-white"
+                  disabled={noteBusy || loadingSampleNote !== null}
+                  aria-busy={loadingSampleNote === "hinglish"}
+                  onClick={() => handleLoadSampleNote("hinglish")}
+                >
+                  {loadingSampleNote === "hinglish" ? (
+                    <Loader2 size={18} strokeWidth={2.25} className="spinner" aria-hidden="true" />
+                  ) : (
+                    <Volume2 size={18} strokeWidth={2.25} aria-hidden="true" />
+                  )}
+                  <span>Try Hinglish note</span>
+                </button>
+              </div>
+            </div>
 
             <div aria-live="polite">
               {noteNotice ? (

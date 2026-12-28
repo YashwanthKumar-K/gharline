@@ -74,10 +74,38 @@ async function parseErrorMessage(response: Response): Promise<string> {
   return `Request failed (${response.status}). Check your connection and retry.`;
 }
 
+const DEMO_PASSCODE_STORAGE_KEY = "gharline-demo-passcode";
+
+export function getStoredDemoPasscode(): string {
+  try {
+    return sessionStorage.getItem(DEMO_PASSCODE_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setStoredDemoPasscode(value: string): void {
+  try {
+    const trimmed = value.trim();
+    if (trimmed) {
+      sessionStorage.setItem(DEMO_PASSCODE_STORAGE_KEY, trimmed);
+    } else {
+      sessionStorage.removeItem(DEMO_PASSCODE_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  const passcode = getStoredDemoPasscode();
+  if (passcode && !headers.has("X-Demo-Passcode")) {
+    headers.set("X-Demo-Passcode", passcode);
+  }
   let response: Response;
   try {
-    response = await fetch(url, init);
+    response = await fetch(url, { ...init, headers });
   } catch {
     throw new ApiError(
       "Could not connect to the backend. Start FastAPI on port 8000 and retry.",
@@ -1390,4 +1418,55 @@ export async function markReminderNotified(
     { method: "POST" }
   );
   return normalizeReminder(raw);
+}
+
+export async function loadSampleVoiceNote(
+  sampleKey: "tenglish" | "hinglish",
+  profileId?: string | null
+): Promise<VoiceNoteCreateResponse> {
+  const payload: Record<string, unknown> = { sample_key: sampleKey };
+  if (profileId) payload.profile_id = profileId;
+  const raw = await requestJson<Record<string, unknown>>(
+    "/api/voice-notes/load-sample",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  const noteObj = (raw.voice_note ?? raw.note ?? raw) as Record<string, unknown>;
+  const openItemsRaw = parseJsonArray<Record<string, unknown>>(raw.open_items);
+  return {
+    voice_note: normalizeVoiceNote(noteObj),
+    open_items: openItemsRaw.map(normalizeOpenItem),
+  };
+}
+
+export async function loadSampleCallRecording(
+  sampleKey: "two_speaker_en",
+  options: {
+    profileId?: string | null;
+    consentConfirmed: boolean;
+    deleteAudioAfter?: boolean;
+    consentNote?: string;
+  }
+): Promise<CallRecordingDetail> {
+  const payload: Record<string, unknown> = {
+    sample_key: sampleKey,
+    consent_confirmed: options.consentConfirmed,
+  };
+  if (options.profileId) payload.profile_id = options.profileId;
+  if (typeof options.deleteAudioAfter === "boolean") {
+    payload.delete_audio_after = options.deleteAudioAfter;
+  }
+  if (options.consentNote) payload.consent_note = options.consentNote;
+  const raw = await requestJson<Record<string, unknown>>(
+    "/api/call-recordings/load-sample",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  return normalizeCallRecordingDetail(raw);
 }

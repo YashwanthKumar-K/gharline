@@ -10,6 +10,11 @@ export interface HealthResponse {
   api_key_configured?: boolean;
   tts_provider?: string;
   tts_model_label?: string;
+  demo_mode?: boolean;
+  demo_passcode_required?: boolean;
+  demo_max_spend_inr?: number;
+  demo_spend_inr?: number;
+  demo_rate_limit_per_hour?: number;
 }
 
 export interface SpeakerOption {

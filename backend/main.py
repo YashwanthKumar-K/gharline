@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import logging
+import mimetypes
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import AsyncIterator
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
+from backend.config import REPO_ROOT, get_settings
 from backend.db import init_db
+from backend.demo_guard import DemoGuardMiddleware
 from backend.routes.core_loop import get_audio_dir
 from backend.routes.core_loop import router as core_loop_router
 from backend.routes.documents import get_uploads_dir
@@ -24,6 +28,9 @@ from backend.routes.reminders import router as reminders_router
 from backend.sarvam.llm import LLMOutputError
 
 logger = logging.getLogger("gharline")
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+
+FRONTEND_DIST_DIR = (REPO_ROOT / "frontend" / "dist").resolve()
 
 
 @asynccontextmanager
@@ -37,17 +44,22 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="GharLine API",
-    version="0.5.0",
+    version="0.6.0",
     description="Multilingual family call prep, read-aloud call cards, profiles, memory, consented diarized call recordings, bill/notice explainer, debriefs, and honest .ics reminders.",
     lifespan=lifespan,
 )
 
+_settings = get_settings(require_api_key=False)
+_cors_origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    *_settings.allowed_origins,
+]
+
+app.add_middleware(DemoGuardMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=list(dict.fromkeys(_cors_origins)),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -110,3 +122,34 @@ app.include_router(core_loop_router)
 app.include_router(recordings_router)
 app.include_router(documents_router)
 app.include_router(reminders_router)
+
+
+def _resolve_spa_file(full_path: str) -> Path | None:
+    if not (FRONTEND_DIST_DIR / "index.html").is_file():
+        return None
+    rel = full_path.lstrip("/")
+    if rel:
+        candidate = (FRONTEND_DIST_DIR / rel).resolve()
+        try:
+            candidate.relative_to(FRONTEND_DIST_DIR)
+        except ValueError:
+            return None
+        if candidate.is_file():
+            return candidate
+    return FRONTEND_DIST_DIR / "index.html"
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def serve_spa(full_path: str) -> FileResponse:
+    """Serve built `frontend/dist` from the same origin when present (e.g. Docker)."""
+    if full_path == "api" or full_path.startswith("api/"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="API endpoint not found."
+        )
+    target = _resolve_spa_file(full_path)
+    if target is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Frontend build not found. Run `npm run build` in `frontend/`.",
+        )
+    return FileResponse(target)

@@ -6,7 +6,9 @@ import {
   fetchSpeakers,
   getHealth,
   getProfiles,
+  getStoredDemoPasscode,
   getTelemetrySummary,
+  setStoredDemoPasscode,
 } from "./api";
 import { Banner } from "./components/Banner";
 import { KolamMotif } from "./components/KolamMotif";
@@ -108,6 +110,12 @@ export function App() {
   const [bootLoading, setBootLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [apiKeyMissing, setApiKeyMissing] = useState(false);
+  const [demoMode, setDemoMode] = useState(false);
+  const [demoPasscodeRequired, setDemoPasscodeRequired] = useState(false);
+  const [demoMaxSpendInr, setDemoMaxSpendInr] = useState<number | null>(null);
+  const [demoPasscodeInput, setDemoPasscodeInput] = useState(() =>
+    getStoredDemoPasscode()
+  );
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== "undefined" ? navigator.onLine : true
   );
@@ -316,6 +324,13 @@ export function App() {
         getTelemetrySummary().catch(() => null),
       ]);
       setApiKeyMissing(health.api_key_configured === false);
+      setDemoMode(Boolean(health.demo_mode));
+      setDemoPasscodeRequired(Boolean(health.demo_passcode_required));
+      setDemoMaxSpendInr(
+        typeof health.demo_max_spend_inr === "number"
+          ? health.demo_max_spend_inr
+          : null
+      );
       setProfiles(profileList);
       setActiveProfileId((prev) => {
         if (prev && profileList.some((p) => p.id === prev)) return prev;
@@ -577,6 +592,35 @@ export function App() {
           <div className="app-banner-gap">
             <Banner tone="warning" title="API key not configured">
               Set SARVAM_API_KEY in the backend environment to enable transcription, call card generation, and native-language read-aloud.
+            </Banner>
+          </div>
+        ) : null}
+
+        {demoMode ? (
+          <div className="app-banner-gap">
+            <Banner tone="info" title="Hosted live demo">
+              <div className="stack-2">
+                <span>
+                  Shared sandbox running on public models with server-side rate limits
+                  {demoMaxSpendInr !== null ? ` and a ₹${demoMaxSpendInr.toFixed(0)} spend cap` : ""}. Use sample data only — never upload real private bills or calls.
+                </span>
+                {demoPasscodeRequired ? (
+                  <div className="row-wrap" style={{ alignItems: "center", gap: "var(--space-2)" }}>
+                    <input
+                      type="password"
+                      className="m3-input"
+                      aria-label="Demo passcode"
+                      placeholder="Enter demo passcode"
+                      value={demoPasscodeInput}
+                      onChange={(e) => {
+                        setDemoPasscodeInput(e.target.value);
+                        setStoredDemoPasscode(e.target.value);
+                      }}
+                      style={{ maxWidth: "16rem" }}
+                    />
+                  </div>
+                ) : null}
+              </div>
             </Banner>
           </div>
         ) : null}

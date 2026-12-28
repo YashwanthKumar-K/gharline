@@ -58,6 +58,19 @@ ALLOWED_ITEM_KINDS: frozenset[str] = frozenset(
 )
 ALLOWED_ITEM_STATUSES: frozenset[str] = frozenset({"open", "resolved", "deferred"})
 
+SAMPLE_VOICE_NOTES: dict[str, dict[str, str]] = {
+    "tenglish": {
+        "filename": "sample_voice_note_tenglish.mp3",
+        "language_code": "te-IN",
+        "mode": "codemix",
+    },
+    "hinglish": {
+        "filename": "sample_voice_note_hinglish.mp3",
+        "language_code": "hi-IN",
+        "mode": "codemix",
+    },
+}
+
 
 def get_audio_dir() -> Path:
     """Return directory for cached call-card read-aloud audio files."""
@@ -518,37 +531,24 @@ class ReadAloudRequest(BaseModel):
     pace: float | None = Field(default=None, ge=0.5, le=2.0)
 
 
-@router.post("/voice-notes", status_code=status.HTTP_201_CREATED)
-async def create_voice_note(
-    request: Request,
-    conn: sqlite3.Connection = Depends(get_db),
+class LoadSampleVoiceNoteRequest(BaseModel):
+    sample_key: str
+    profile_id: str | None = None
+
+
+def _process_voice_note_record(
+    conn: sqlite3.Connection,
+    *,
+    profile: dict[str, Any],
+    input_kind: str,
+    transcript_raw: str,
+    language_detected: str,
+    duration_sec: float | None,
+    stt_model: str | None,
+    stt_mode: str | None,
+    is_sample: bool,
 ) -> dict[str, Any]:
-    """Ingest a short voice note (<=30s) or text note, extract moments and open items."""
-    parsed = await _extract_note_or_debrief_input(request, prefix="note")
-    profile = resolve_profile(conn, parsed["profile_id"])
     profile_lang = profile["language_code"] or DEFAULT_LANGUAGE_CODE
-    raw_lang = parsed["language_code"] or profile_lang
-
-    if parsed["input_kind"] == "audio":
-        lang_code = validate_language_code(raw_lang, allow_unknown=True)
-        raw_path: Path = parsed["audio_path"]
-        transcript_raw, language_detected, duration_sec, stt_model, stt_mode = (
-            _transcribe_uploaded_audio(
-                conn,
-                raw_path=raw_path,
-                language_code=lang_code,
-                mode=parsed["mode"],
-                operation="transcribe_note",
-            )
-        )
-    else:
-        lang_code = validate_language_code(raw_lang)
-        transcript_raw = parsed["text"]
-        language_detected = lang_code
-        duration_sec = None
-        stt_model = None
-        stt_mode = None
-
     llm_usage: dict[str, Any] = {}
     try:
         extracted = extract_moments_and_items(
@@ -602,7 +602,7 @@ async def create_voice_note(
             (
                 note_id,
                 profile["id"],
-                parsed["input_kind"],
+                input_kind,
                 None,
                 duration_sec,
                 transcript_raw,
@@ -610,7 +610,7 @@ async def create_voice_note(
                 stt_mode,
                 language_detected,
                 json.dumps(moments, ensure_ascii=False),
-                1 if parsed["is_sample"] else 0,
+                1 if is_sample else 0,
                 now,
             ),
         )
@@ -652,6 +652,98 @@ async def create_voice_note(
         "open_items": created_items,
         "moments": moments,
     }
+
+
+@router.post("/voice-notes", status_code=status.HTTP_201_CREATED)
+async def create_voice_note(
+    request: Request,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """Ingest a short voice note (<=30s) or text note, extract moments and open items."""
+    parsed = await _extract_note_or_debrief_input(request, prefix="note")
+    profile = resolve_profile(conn, parsed["profile_id"])
+    profile_lang = profile["language_code"] or DEFAULT_LANGUAGE_CODE
+    raw_lang = parsed["language_code"] or profile_lang
+
+    if parsed["input_kind"] == "audio":
+        lang_code = validate_language_code(raw_lang, allow_unknown=True)
+        raw_path: Path = parsed["audio_path"]
+        transcript_raw, language_detected, duration_sec, stt_model, stt_mode = (
+            _transcribe_uploaded_audio(
+                conn,
+                raw_path=raw_path,
+                language_code=lang_code,
+                mode=parsed["mode"],
+                operation="transcribe_note",
+            )
+        )
+    else:
+        lang_code = validate_language_code(raw_lang)
+        transcript_raw = parsed["text"]
+        language_detected = lang_code
+        duration_sec = None
+        stt_model = None
+        stt_mode = None
+
+    return _process_voice_note_record(
+        conn,
+        profile=profile,
+        input_kind=parsed["input_kind"],
+        transcript_raw=transcript_raw,
+        language_detected=language_detected,
+        duration_sec=duration_sec,
+        stt_model=stt_model,
+        stt_mode=stt_mode,
+        is_sample=bool(parsed["is_sample"]),
+    )
+
+
+@router.post("/voice-notes/load-sample", status_code=status.HTTP_201_CREATED)
+def load_sample_voice_note(
+    body: LoadSampleVoiceNoteRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """Run Layer 1 STT + extraction on a synthetic sample clip from `sample_data/audio/`."""
+    sample_key = (body.sample_key or "").strip().lower()
+    spec = SAMPLE_VOICE_NOTES.get(sample_key)
+    if spec is None:
+        allowed = ", ".join(sorted(SAMPLE_VOICE_NOTES))
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported sample_key '{body.sample_key}'. Allowed: {allowed}.",
+        )
+    sample_path = REPO_ROOT / "sample_data" / "audio" / spec["filename"]
+    if not sample_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Sample audio '{spec['filename']}' is missing.",
+        )
+
+    profile = resolve_profile(conn, body.profile_id)
+    audio_dir = get_audio_dir()
+    temp_path = audio_dir / f"sample_note_{uuid.uuid4().hex}.mp3"
+    temp_path.write_bytes(sample_path.read_bytes())
+
+    transcript_raw, language_detected, duration_sec, stt_model, stt_mode = (
+        _transcribe_uploaded_audio(
+            conn,
+            raw_path=temp_path,
+            language_code=spec["language_code"],
+            mode=spec["mode"],
+            operation="transcribe_note",
+        )
+    )
+    return _process_voice_note_record(
+        conn,
+        profile=profile,
+        input_kind="audio",
+        transcript_raw=transcript_raw,
+        language_detected=language_detected,
+        duration_sec=duration_sec,
+        stt_model=stt_model,
+        stt_mode=stt_mode,
+        is_sample=True,
+    )
 
 
 @router.get("/voice-notes")

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "gharline"
 version = "0.1.0"
-description = "Telugu-first family call prep, debrief, and document explainer powered by Sarvam APIs"
+description = "Multilingual family call prep, debrief, and document explainer powered by Sarvam APIs"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
