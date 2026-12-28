@@ -2,6 +2,8 @@
 
 GharLine is a multilingual family coordination workspace built on Sarvam APIs to help families prepare for phone calls, capture what was decided, keep per-relative memory, explain bills and notices, and stay consistent with honest call reminders.
 
+**Live demo:** [https://gharline.onrender.com/](https://gharline.onrender.com/) *(shared sandbox running public models with server-side rate limits and a spend cap — use synthetic sample data only; never upload real private bills or calls).*
+
 ## Current Status — All 5 Layers Live
 
 1. **Layer 1 (Live):** Voice/text note -> open items -> call card read aloud (`bulbul:v4-flash` with disk caching) -> post-call debrief
@@ -65,10 +67,20 @@ GharLine does **not** run a background push notification server. Reminders are d
 - **Calendar export (`.ics`, recommended):** Standards-compliant RFC 5545 events (`DTSTART`/`DTEND` in UTC, optional `RRULE:FREQ=WEEKLY`, `VALARM` 10 minutes before) that import into Google Calendar, Apple Calendar, or Outlook for reliable offline OS alarms even when the browser is closed.
 - **In-app Notification (optional):** Uses the browser Notification API strictly on user opt-in and checks **only while the GharLine tab/app is open**.
 
-Mobile UX additions:
-- **Optional `phone_number` + `tel:` dial link:** Add a relative's number on the Family screen to get a one-tap `Call [Name]` link on both Family and the Call desk Cobalt Call Card (schema `v6`).
+Mobile & Call Desk UX additions:
+- **Family avatar freshness rings:** Compact row of circular avatars with SVG rings colored by time since the last call (green `<= 2d`, marigold `3–4d`, vermilion `>= 5d` or never).
+- **Before you call `[Name]` card:** Highlights up to 3 open items as quick call-ready questions, paired with one-tap `Call [Name]` (`tel:`) when a phone number is saved (schema `v6`) and `Read card aloud`.
+- **Mic-first capture + Bill snap:** Prominent **Hold to talk** button (`>=350ms` hold-and-release or tap toggle) with live mic-reactive waveform, collapsible **Type instead** drawer, and a **Snap bill** camera shortcut that routes straight into Bills.
+- **Swipeable open items:** Swipe right to mark done or left to snooze (`deferred`), with accessible button equivalents for keyboard and mouse.
+- **Kolam weekly progress:** The 8-fold banner motif reveals progressively more petals as real calls/debriefs are logged over the last 7 days (`0/4` to `4/4`).
+- **Light mode default + pure-black glass dark mode:** Light mode (`Indian Phone Booth` flat palette) is the default; toggling Dark switches to pure OLED `#000000` with frosted-glass surfaces (`backdrop-filter: blur(20px) saturate(150%)`).
 - **Quiet overdue nudge:** Appears on the Call desk when a profile has open items and no call logged yet (or `>= 5` days since the last call).
 - **Android PWA Web Share Target:** `manifest.webmanifest` registers `POST /share-target`; the service worker (`frontend/public/sw.js`, cache `gharline-shell-v2`) stages shared audio into `Calls` (consent box still required), images/PDFs into `Bills`, and text/URLs into `Call desk` without auto-uploading.
+
+## Pre-Launch Checks & Security
+
+- **Security headers (`backend/main.py`):** Sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: microphone=(self), camera=(self), geolocation=()`, and `Strict-Transport-Security` when served over HTTPS (`X-Forwarded-Proto: https`).
+- **Legal & routing pages:** Built-in `/privacy` (zero tracking/ad cookies; local SQLite and Sarvam processing disclosures), `/terms`, and a branded `404` page with a **Back to Call desk** action, plus `frontend/public/robots.txt` and `frontend/public/sitemap.xml`.
 
 | Platform | Install | `.ics` Alarms (Closed App) | In-App Notice (Open Tab) |
 | --- | --- | --- | --- |
@@ -163,7 +175,7 @@ Set `SARVAM_API_KEY` strictly in your host's secret environment variables, optio
 ## Tests, Build & Safety Checks
 
 ```bash
-# Backend tests (migrations, Layers 1-5, phone contact, sample audio, demo guardrails)
+# Backend tests (migrations, Layers 1-5, phone contact, sample audio, demo guardrails, security headers)
 python -m pytest -v
 
 # Frontend typecheck & production build
@@ -196,5 +208,5 @@ If you keep an optional local `private_eval/leak_blocklist.txt` (gitignored, one
 - `sample_data/bills/` — fabricated, watermarked sample PNGs for Document AI testing
 - `sample_data/audio/` — fabricated `bulbul:v4-flash` voice notes and 2-speaker call clip
 - `scripts/` — sample bill/audio generators, smoke checks, and `leak_scan.py`
-- `tests/` — deterministic test suites for migrations, Layers 1–5, phone contact, sample audio, and demo guardrails
+- `tests/` — deterministic test suites for migrations, Layers 1–5, phone contact, sample audio, demo guardrails, and security/launch checks
 - `Dockerfile` / `.dockerignore` — single-origin production image (Node build -> Python 3.11 + `ffmpeg`)
