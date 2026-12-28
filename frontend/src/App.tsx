@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AudioLines, Bell, FileText, Moon, PhoneCall, Plus, Sun, Users } from "lucide-react";
 import {
   ApiError,
@@ -12,6 +12,12 @@ import {
 } from "./api";
 import { Banner } from "./components/Banner";
 import { KolamMotif } from "./components/KolamMotif";
+import {
+  GITHUB_REPO_URL,
+  NotFoundView,
+  PrivacyPolicyView,
+  TermsView,
+} from "./components/LegalViews";
 import { TelemetryPill } from "./components/TelemetryPill";
 import { PwaInstallCard } from "./components/UiExtras";
 import type {
@@ -27,7 +33,12 @@ import { ProfilesView } from "./views/ProfilesView";
 import { RemindersView } from "./views/RemindersView";
 
 type PrimaryView = "desk" | "family" | "calls" | "bills" | "reminders";
-type ThemePref = "auto" | "light" | "dark";
+type ThemePref = "light" | "dark";
+type AppRoute =
+  | { kind: "app"; view: PrimaryView }
+  | { kind: "privacy" }
+  | { kind: "terms" }
+  | { kind: "not-found" };
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -36,6 +47,36 @@ interface BeforeInstallPromptEvent extends Event {
 
 const FIRST_GEN_STORAGE_KEY = "gharline-first-gen-done";
 const PWA_DISMISSED_STORAGE_KEY = "gharline-pwa-dismissed";
+
+const VIEW_PATHS: Record<PrimaryView, string> = {
+  desk: "/",
+  family: "/family",
+  calls: "/calls",
+  bills: "/bills",
+  reminders: "/reminders",
+};
+
+function normalizePathname(raw: string): string {
+  const trimmed = raw.replace(/\/+$/, "");
+  return trimmed === "" ? "/" : trimmed;
+}
+
+function parseRoute(pathname: string): AppRoute {
+  const norm = normalizePathname(pathname);
+  if (norm === "/" || norm === "/desk") return { kind: "app", view: "desk" };
+  if (norm === "/family") return { kind: "app", view: "family" };
+  if (norm === "/calls") return { kind: "app", view: "calls" };
+  if (norm === "/bills") return { kind: "app", view: "bills" };
+  if (norm === "/reminders") return { kind: "app", view: "reminders" };
+  if (norm === "/privacy") return { kind: "privacy" };
+  if (norm === "/terms") return { kind: "terms" };
+  return { kind: "not-found" };
+}
+
+function getInitialRoute(): AppRoute {
+  if (typeof window === "undefined") return { kind: "app", view: "desk" };
+  return parseRoute(window.location.pathname);
+}
 
 function readStorageFlag(key: string): boolean {
   try {
@@ -55,16 +96,6 @@ function readIsStandalone(): boolean {
   return displayStandalone || iosStandalone;
 }
 
-function resolveTheme(pref: ThemePref): "light" | "dark" {
-  if (pref === "light" || pref === "dark") return pref;
-  if (typeof window !== "undefined" && window.matchMedia) {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
-  }
-  return "light";
-}
-
 function BootSkeleton() {
   return (
     <div className="stack-6" aria-busy="true" aria-label="Loading workspace">
@@ -81,20 +112,21 @@ function BootSkeleton() {
 }
 
 export function App() {
-  const [activeView, setActiveView] = useState<PrimaryView>("desk");
+  const [route, setRoute] = useState<AppRoute>(getInitialRoute);
+  const activeView: PrimaryView = route.kind === "app" ? route.view : "desk";
+  const lastPrimaryViewRef = useRef<PrimaryView>(
+    route.kind === "app" ? route.view : "desk"
+  );
   const [openAddProfileOnMount, setOpenAddProfileOnMount] = useState(false);
   const [themePref, setThemePref] = useState<ThemePref>(() => {
     try {
       const saved = localStorage.getItem("gharline-theme");
-      if (saved === "light" || saved === "dark") return saved;
+      if (saved === "dark") return "dark";
     } catch {
       // Ignore storage restrictions
     }
     return "light";
   });
-  const [effectiveTheme, setEffectiveTheme] = useState<"light" | "dark">(() =>
-    resolveTheme(themePref)
-  );
 
   const [languages, setLanguages] = useState<LanguageInfo[]>([]);
   const [profiles, setProfiles] = useState<FamilyProfile[]>([]);
@@ -134,6 +166,55 @@ export function App() {
   const [sharedDocFile, setSharedDocFile] = useState<File | null>(null);
   const [sharedNoteText, setSharedNoteText] = useState<string | null>(null);
 
+  const navigateToPath = useCallback(
+    (pathname: string, options?: { hash?: string; replace?: boolean }) => {
+      const targetPath = normalizePathname(pathname);
+      const hash = options?.hash ?? "";
+      const nextRoute = parseRoute(targetPath);
+      if (nextRoute.kind === "app") {
+        lastPrimaryViewRef.current = nextRoute.view;
+      }
+      if (typeof window !== "undefined") {
+        const currentUrl = `${normalizePathname(window.location.pathname)}${window.location.hash}`;
+        const nextUrl = `${targetPath}${hash}`;
+        if (currentUrl !== nextUrl || window.location.search) {
+          if (options?.replace) {
+            window.history.replaceState({}, "", nextUrl);
+          } else {
+            window.history.pushState({}, "", nextUrl);
+          }
+        }
+      }
+      setRoute(nextRoute);
+      if (hash && typeof document !== "undefined") {
+        const targetId = hash.replace(/^#/, "");
+        window.requestAnimationFrame(() => {
+          document.getElementById(targetId)?.scrollIntoView({ behavior: "auto" });
+        });
+      }
+    },
+    []
+  );
+
+  const navigateToView = useCallback(
+    (view: PrimaryView, options?: { replace?: boolean }) => {
+      navigateToPath(VIEW_PATHS[view], options);
+    },
+    [navigateToPath]
+  );
+
+  useEffect(() => {
+    const onPopState = () => {
+      const next = parseRoute(window.location.pathname);
+      if (next.kind === "app") {
+        lastPrimaryViewRef.current = next.view;
+      }
+      setRoute(next);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
   // Consume Android/OS Web Share Target payload staged by sw.js (never auto-uploads audio!)
   useEffect(() => {
     if (typeof window === "undefined" || typeof caches === "undefined") return;
@@ -142,6 +223,7 @@ export function App() {
 
     let cancelled = false;
     (async () => {
+      let targetView: PrimaryView | null = null;
       try {
         const cache = await caches.open("gharline-share-inbox");
         const metaResp = await cache.match("/__shared__/meta");
@@ -182,10 +264,10 @@ export function App() {
             /\.(png|jpg|jpeg|tif|tiff|pdf|docx)$/.test(lower);
           if (isAudio) {
             setSharedCallAudioFile(sharedFile);
-            setActiveView("calls");
+            targetView = "calls";
           } else if (isDoc) {
             setSharedDocFile(sharedFile);
-            setActiveView("bills");
+            targetView = "bills";
           }
         } else if (meta) {
           const combined = [meta.title, meta.text, meta.url]
@@ -194,7 +276,7 @@ export function App() {
             .trim();
           if (combined) {
             setSharedNoteText(combined);
-            setActiveView("desk");
+            targetView = "desk";
           }
         }
       } catch {
@@ -202,8 +284,15 @@ export function App() {
       } finally {
         params.delete("shared");
         const query = params.toString();
-        const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`;
+        const nextPath = targetView
+          ? VIEW_PATHS[targetView]
+          : normalizePathname(window.location.pathname);
+        const nextUrl = `${nextPath}${query ? `?${query}` : ""}${window.location.hash}`;
         window.history.replaceState({}, "", nextUrl);
+        if (!cancelled && targetView) {
+          lastPrimaryViewRef.current = targetView;
+          setRoute({ kind: "app", view: targetView });
+        }
       }
     })();
 
@@ -412,8 +501,24 @@ export function App() {
 
   const handleOpenAddFirstMember = useCallback(() => {
     setOpenAddProfileOnMount(true);
-    setActiveView("family");
-  }, []);
+    navigateToView("family");
+  }, [navigateToView]);
+
+  const handleSnapBill = useCallback(
+    (file: File) => {
+      setSharedDocFile(file);
+      navigateToView("bills");
+    },
+    [navigateToView]
+  );
+
+  const handleBackFromLegal = useCallback(() => {
+    navigateToView(lastPrimaryViewRef.current);
+  }, [navigateToView]);
+
+  const handleGoHome = useCallback(() => {
+    navigateToView("desk");
+  }, [navigateToView]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", themePref);
@@ -422,24 +527,32 @@ export function App() {
     } catch {
       // Ignore storage restrictions
     }
-    setEffectiveTheme(resolveTheme(themePref));
-    if (themePref !== "auto" || typeof window === "undefined" || !window.matchMedia) {
-      return;
-    }
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => setEffectiveTheme(mq.matches ? "dark" : "light");
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
   }, [themePref]);
 
   const toggleTheme = useCallback(() => {
-    const next: ThemePref = resolveTheme(themePref) === "dark" ? "light" : "dark";
-    setThemePref(next);
-  }, [themePref]);
+    setThemePref((prev) => (prev === "dark" ? "light" : "dark"));
+  }, []);
+
+  const routeKey = route.kind === "app" ? route.view : route.kind;
 
   useEffect(() => {
+    if (typeof window !== "undefined" && window.location.hash) return;
     window.scrollTo({ top: 0, behavior: "auto" });
-  }, [activeView]);
+  }, [routeKey]);
+
+  const handleLinkNav = useCallback(
+    (pathname: string, hash?: string) =>
+      (e: React.MouseEvent<HTMLAnchorElement>) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+          return;
+        }
+        e.preventDefault();
+        navigateToPath(pathname, { hash });
+      },
+    [navigateToPath]
+  );
+
+  const themeToggleAria = `Switch to ${themePref === "dark" ? "light" : "dark"} theme`;
 
   return (
     <div className="app-shell">
@@ -456,19 +569,31 @@ export function App() {
       <header className="app-header">
         <div className="app-header-inner">
           <div className="header-left">
-            <div className="header-brand" aria-label="GharLine">
+            <a
+              href="/"
+              className="header-brand"
+              aria-label="GharLine"
+              onClick={handleLinkNav("/")}
+              style={{
+                textDecoration: "none",
+                color: "inherit",
+                justifyContent: "center",
+                minHeight: "var(--size-control-md)",
+                minWidth: "var(--size-control-md)",
+              }}
+            >
               <span aria-hidden="true" className="shell-brand-badge">
                 <PhoneCall size={20} strokeWidth={2.25} />
               </span>
               <span className="brand-wordmark">GharLine</span>
-            </div>
+            </a>
 
             <nav className="header-nav" aria-label="Primary">
               <button
                 type="button"
-                aria-current={activeView === "desk" ? "page" : undefined}
-                onClick={() => setActiveView("desk")}
-                className={`header-nav-item${activeView === "desk" ? " header-nav-item-active" : ""}`}
+                aria-current={route.kind === "app" && activeView === "desk" ? "page" : undefined}
+                onClick={() => navigateToView("desk")}
+                className={`header-nav-item${route.kind === "app" && activeView === "desk" ? " header-nav-item-active" : ""}`}
               >
                 <PhoneCall size={18} strokeWidth={2.25} aria-hidden="true" />
                 <span>Call desk</span>
@@ -476,9 +601,9 @@ export function App() {
 
               <button
                 type="button"
-                aria-current={activeView === "family" ? "page" : undefined}
-                onClick={() => setActiveView("family")}
-                className={`header-nav-item${activeView === "family" ? " header-nav-item-active" : ""}`}
+                aria-current={route.kind === "app" && activeView === "family" ? "page" : undefined}
+                onClick={() => navigateToView("family")}
+                className={`header-nav-item${route.kind === "app" && activeView === "family" ? " header-nav-item-active" : ""}`}
               >
                 <Users size={18} strokeWidth={2.25} aria-hidden="true" />
                 <span>Family</span>
@@ -486,9 +611,9 @@ export function App() {
 
               <button
                 type="button"
-                aria-current={activeView === "calls" ? "page" : undefined}
-                onClick={() => setActiveView("calls")}
-                className={`header-nav-item${activeView === "calls" ? " header-nav-item-active" : ""}`}
+                aria-current={route.kind === "app" && activeView === "calls" ? "page" : undefined}
+                onClick={() => navigateToView("calls")}
+                className={`header-nav-item${route.kind === "app" && activeView === "calls" ? " header-nav-item-active" : ""}`}
               >
                 <AudioLines size={18} strokeWidth={2.25} aria-hidden="true" />
                 <span>Calls</span>
@@ -496,9 +621,9 @@ export function App() {
 
               <button
                 type="button"
-                aria-current={activeView === "bills" ? "page" : undefined}
-                onClick={() => setActiveView("bills")}
-                className={`header-nav-item${activeView === "bills" ? " header-nav-item-active" : ""}`}
+                aria-current={route.kind === "app" && activeView === "bills" ? "page" : undefined}
+                onClick={() => navigateToView("bills")}
+                className={`header-nav-item${route.kind === "app" && activeView === "bills" ? " header-nav-item-active" : ""}`}
               >
                 <FileText size={18} strokeWidth={2.25} aria-hidden="true" />
                 <span>Bills</span>
@@ -506,9 +631,9 @@ export function App() {
 
               <button
                 type="button"
-                aria-current={activeView === "reminders" ? "page" : undefined}
-                onClick={() => setActiveView("reminders")}
-                className={`header-nav-item${activeView === "reminders" ? " header-nav-item-active" : ""}`}
+                aria-current={route.kind === "app" && activeView === "reminders" ? "page" : undefined}
+                onClick={() => navigateToView("reminders")}
+                className={`header-nav-item${route.kind === "app" && activeView === "reminders" ? " header-nav-item-active" : ""}`}
               >
                 <Bell size={18} strokeWidth={2.25} aria-hidden="true" />
                 <span>Reminders</span>
@@ -521,15 +646,15 @@ export function App() {
               type="button"
               className="header-theme-btn"
               onClick={toggleTheme}
-              aria-label={`Switch to ${effectiveTheme === "dark" ? "light" : "dark"} theme`}
+              aria-label={themeToggleAria}
             >
-              {effectiveTheme === "dark" ? (
+              {themePref === "dark" ? (
                 <Sun size={18} strokeWidth={2} aria-hidden="true" />
               ) : (
                 <Moon size={18} strokeWidth={2} aria-hidden="true" />
               )}
               <span className="header-theme-label">
-                {effectiveTheme === "dark" ? "Light" : "Dark"}
+                {themePref === "dark" ? "Light" : "Dark"}
               </span>
             </button>
 
@@ -573,154 +698,197 @@ export function App() {
       </header>
 
       <main id="main-content" className="app-content">
-        <PwaInstallCard
-          visible={firstGenDone && !pwaDismissed && !isStandalone}
-          canPrompt={Boolean(deferredInstallPrompt)}
-          onInstall={handlePwaInstall}
-          onDismiss={handleDismissPwa}
-        />
-
-        {!isOnline ? (
-          <div className="app-banner-gap">
-            <Banner tone="warning" title="You are offline">
-              Saved app shell is available, and API actions will pause until you reconnect.
-            </Banner>
-          </div>
-        ) : null}
-
-        {apiKeyMissing ? (
-          <div className="app-banner-gap">
-            <Banner tone="warning" title="API key not configured">
-              Set SARVAM_API_KEY in the backend environment to enable transcription, call card generation, and native-language read-aloud.
-            </Banner>
-          </div>
-        ) : null}
-
-        {demoMode ? (
-          <div className="app-banner-gap">
-            <Banner tone="info" title="Hosted live demo">
-              <div className="stack-2">
-                <span>
-                  Shared sandbox running on public models with server-side rate limits
-                  {demoMaxSpendInr !== null ? ` and a ₹${demoMaxSpendInr.toFixed(0)} spend cap` : ""}. Use sample data only — never upload real private bills or calls.
-                </span>
-                {demoPasscodeRequired ? (
-                  <div className="row-wrap" style={{ alignItems: "center", gap: "var(--space-2)" }}>
-                    <input
-                      type="password"
-                      className="m3-input"
-                      aria-label="Demo passcode"
-                      placeholder="Enter demo passcode"
-                      value={demoPasscodeInput}
-                      onChange={(e) => {
-                        setDemoPasscodeInput(e.target.value);
-                        setStoredDemoPasscode(e.target.value);
-                      }}
-                      style={{ maxWidth: "16rem" }}
-                    />
-                  </div>
-                ) : null}
-              </div>
-            </Banner>
-          </div>
-        ) : null}
-
-        {bootLoading ? (
-          <BootSkeleton />
-        ) : bootError ? (
-          <div className="stack-4 app-status-measure">
-            <Banner tone="error" title="Backend unavailable">
-              {bootError}
-            </Banner>
-            <button
-              type="button"
-              className="pb-btn pb-btn-cobalt app-align-start"
-              onClick={loadBootstrap}
-            >
-              Retry connection
-            </button>
-          </div>
+        {route.kind === "privacy" ? (
+          <PrivacyPolicyView onBack={handleBackFromLegal} />
+        ) : route.kind === "terms" ? (
+          <TermsView onBack={handleBackFromLegal} />
+        ) : route.kind === "not-found" ? (
+          <NotFoundView onGoHome={handleGoHome} />
         ) : (
-          <div key={activeView}>
-            {activeView === "family" ? (
-              <ProfilesView
-                profiles={profiles}
-                activeProfileId={activeProfile?.id ?? null}
-                languages={languages}
-                openAddOnMount={openAddProfileOnMount}
-                onConsumedOpenAdd={() => setOpenAddProfileOnMount(false)}
-                onSelectProfile={(id) => setActiveProfileId(id)}
-                onOpenCallDesk={(id) => {
-                  setActiveProfileId(id);
-                  setActiveView("desk");
-                }}
-                onProfilesChanged={refreshProfiles}
-              />
-            ) : activeView === "calls" ? (
-              <CallsView
-                activeProfile={activeProfile}
-                profiles={profiles}
-                languages={languages}
-                sharedAudioFile={sharedCallAudioFile}
-                onConsumedSharedAudio={() => setSharedCallAudioFile(null)}
-                onSelectProfile={(id) => setActiveProfileId(id)}
-                onOpenFamily={handleOpenAddFirstMember}
-                onDataChanged={handleDeskDataChanged}
-              />
-            ) : activeView === "bills" ? (
-              <DocsView
-                activeProfile={activeProfile}
-                profiles={profiles}
-                languages={languages}
-                sharedDocFile={sharedDocFile}
-                onConsumedSharedDoc={() => setSharedDocFile(null)}
-                onSelectProfile={(id) => setActiveProfileId(id)}
-                onOpenFamily={handleOpenAddFirstMember}
-                onDataChanged={handleDeskDataChanged}
-              />
-            ) : activeView === "reminders" ? (
-              <RemindersView
-                activeProfile={activeProfile}
-                profiles={profiles}
-                languages={languages}
-                isOnline={isOnline}
-                onSelectProfile={(id) => setActiveProfileId(id)}
-                onOpenFamily={handleOpenAddFirstMember}
-              />
-            ) : !activeProfile ? (
-              <section className="stack-4 app-status-measure">
-                <h1 className="type-headline-large m0">Call desk</h1>
-                <Banner tone="info" title="No family profiles yet">
-                  Add your first family member with their preferred Indian language to start capturing notes and generating call cards.
+          <>
+            <PwaInstallCard
+              visible={firstGenDone && !pwaDismissed && !isStandalone}
+              canPrompt={Boolean(deferredInstallPrompt)}
+              onInstall={handlePwaInstall}
+              onDismiss={handleDismissPwa}
+            />
+
+            {!isOnline ? (
+              <div className="app-banner-gap">
+                <Banner tone="warning" title="You are offline">
+                  Saved app shell is available, and API actions will pause until you reconnect.
+                </Banner>
+              </div>
+            ) : null}
+
+            {apiKeyMissing ? (
+              <div className="app-banner-gap">
+                <Banner tone="warning" title="API key not configured">
+                  Set SARVAM_API_KEY in the backend environment to enable transcription, call card generation, and native-language read-aloud.
+                </Banner>
+              </div>
+            ) : null}
+
+            {demoMode ? (
+              <div className="app-banner-gap">
+                <Banner tone="info" title="Hosted live demo">
+                  <div className="stack-2">
+                    <span>
+                      Shared sandbox running on public models with server-side rate limits
+                      {demoMaxSpendInr !== null ? ` and a ₹${demoMaxSpendInr.toFixed(0)} spend cap` : ""}. Use sample data only — never upload real private bills or calls.
+                    </span>
+                    {demoPasscodeRequired ? (
+                      <div className="row-wrap" style={{ alignItems: "center", gap: "var(--space-2)" }}>
+                        <input
+                          type="password"
+                          className="m3-input"
+                          aria-label="Demo passcode"
+                          placeholder="Enter demo passcode"
+                          value={demoPasscodeInput}
+                          onChange={(e) => {
+                            setDemoPasscodeInput(e.target.value);
+                            setStoredDemoPasscode(e.target.value);
+                          }}
+                          style={{ maxWidth: "16rem" }}
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+                </Banner>
+              </div>
+            ) : null}
+
+            {bootLoading ? (
+              <BootSkeleton />
+            ) : bootError ? (
+              <div className="stack-4 app-status-measure">
+                <Banner tone="error" title="Backend unavailable">
+                  {bootError}
                 </Banner>
                 <button
                   type="button"
                   className="pb-btn pb-btn-cobalt app-align-start"
-                  onClick={handleOpenAddFirstMember}
+                  onClick={loadBootstrap}
                 >
-                  <Plus size={20} strokeWidth={2.25} aria-hidden="true" />
-                  <span>Add family member</span>
+                  Retry connection
                 </button>
-              </section>
+              </div>
             ) : (
-              <HomeView
-                profile={activeProfile}
-                profiles={profiles}
-                languages={languages}
-                speakers={speakers}
-                speakersLoading={speakersLoading}
-                ttsModelLabel={ttsModelLabel}
-                sharedNoteText={sharedNoteText}
-                onConsumedSharedNote={() => setSharedNoteText(null)}
-                onSelectProfile={(id) => setActiveProfileId(id)}
-                onOpenFamily={() => setActiveView("family")}
-                onOpenReminders={() => setActiveView("reminders")}
-                onDataChanged={handleDeskDataChanged}
-                onLastCallUpdated={handleLastCallUpdated}
-              />
+              <div key={activeView}>
+                {activeView === "family" ? (
+                  <ProfilesView
+                    profiles={profiles}
+                    activeProfileId={activeProfile?.id ?? null}
+                    languages={languages}
+                    openAddOnMount={openAddProfileOnMount}
+                    onConsumedOpenAdd={() => setOpenAddProfileOnMount(false)}
+                    onSelectProfile={(id) => setActiveProfileId(id)}
+                    onOpenCallDesk={(id) => {
+                      setActiveProfileId(id);
+                      navigateToView("desk");
+                    }}
+                    onProfilesChanged={refreshProfiles}
+                  />
+                ) : activeView === "calls" ? (
+                  <CallsView
+                    activeProfile={activeProfile}
+                    profiles={profiles}
+                    languages={languages}
+                    sharedAudioFile={sharedCallAudioFile}
+                    onConsumedSharedAudio={() => setSharedCallAudioFile(null)}
+                    onSelectProfile={(id) => setActiveProfileId(id)}
+                    onOpenFamily={handleOpenAddFirstMember}
+                    onDataChanged={handleDeskDataChanged}
+                  />
+                ) : activeView === "bills" ? (
+                  <DocsView
+                    activeProfile={activeProfile}
+                    profiles={profiles}
+                    languages={languages}
+                    sharedDocFile={sharedDocFile}
+                    onConsumedSharedDoc={() => setSharedDocFile(null)}
+                    onSelectProfile={(id) => setActiveProfileId(id)}
+                    onOpenFamily={handleOpenAddFirstMember}
+                    onDataChanged={handleDeskDataChanged}
+                  />
+                ) : activeView === "reminders" ? (
+                  <RemindersView
+                    activeProfile={activeProfile}
+                    profiles={profiles}
+                    languages={languages}
+                    isOnline={isOnline}
+                    onSelectProfile={(id) => setActiveProfileId(id)}
+                    onOpenFamily={handleOpenAddFirstMember}
+                  />
+                ) : !activeProfile ? (
+                  <section className="stack-4 app-status-measure">
+                    <h1 className="type-headline-large m0">Call desk</h1>
+                    <Banner tone="info" title="No family profiles yet">
+                      Add your first family member with their preferred Indian language to start capturing notes and generating call cards.
+                    </Banner>
+                    <button
+                      type="button"
+                      className="pb-btn pb-btn-cobalt app-align-start"
+                      onClick={handleOpenAddFirstMember}
+                    >
+                      <Plus size={20} strokeWidth={2.25} aria-hidden="true" />
+                      <span>Add family member</span>
+                    </button>
+                  </section>
+                ) : (
+                  <HomeView
+                    profile={activeProfile}
+                    profiles={profiles}
+                    languages={languages}
+                    speakers={speakers}
+                    speakersLoading={speakersLoading}
+                    ttsModelLabel={ttsModelLabel}
+                    sharedNoteText={sharedNoteText}
+                    onConsumedSharedNote={() => setSharedNoteText(null)}
+                    onSelectProfile={(id) => setActiveProfileId(id)}
+                    onOpenFamily={() => navigateToView("family")}
+                    onOpenReminders={() => navigateToView("reminders")}
+                    onSnapBill={handleSnapBill}
+                    onDataChanged={handleDeskDataChanged}
+                    onLastCallUpdated={handleLastCallUpdated}
+                  />
+                )}
+              </div>
             )}
-          </div>
+          </>
         )}
+
+        <footer className="legal-footer" aria-label="Site information">
+          <div className="legal-footer-links">
+            <a
+              href="/privacy"
+              aria-current={route.kind === "privacy" ? "page" : undefined}
+              onClick={handleLinkNav("/privacy")}
+            >
+              Privacy Policy
+            </a>
+            <a
+              href="/terms"
+              aria-current={route.kind === "terms" ? "page" : undefined}
+              onClick={handleLinkNav("/terms")}
+            >
+              Terms
+            </a>
+            <a
+              href="/privacy#cookies"
+              onClick={handleLinkNav("/privacy", "#cookies")}
+            >
+              No tracking cookies
+            </a>
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Source code
+            </a>
+          </div>
+        </footer>
       </main>
 
       {/* Mobile Bottom Navigation (<640px) */}
@@ -729,8 +897,8 @@ export function App() {
           type="button"
           className="bottom-nav-link"
           aria-label="Call desk"
-          aria-current={activeView === "desk" ? "page" : undefined}
-          onClick={() => setActiveView("desk")}
+          aria-current={route.kind === "app" && activeView === "desk" ? "page" : undefined}
+          onClick={() => navigateToView("desk")}
         >
           <PhoneCall size={20} strokeWidth={2.25} aria-hidden="true" />
           <span className="bottom-nav-label-full" aria-hidden="true">Call desk</span>
@@ -740,8 +908,8 @@ export function App() {
           type="button"
           className="bottom-nav-link"
           aria-label="Family"
-          aria-current={activeView === "family" ? "page" : undefined}
-          onClick={() => setActiveView("family")}
+          aria-current={route.kind === "app" && activeView === "family" ? "page" : undefined}
+          onClick={() => navigateToView("family")}
         >
           <Users size={20} strokeWidth={2.25} aria-hidden="true" />
           <span>Family</span>
@@ -750,8 +918,8 @@ export function App() {
           type="button"
           className="bottom-nav-link"
           aria-label="Calls"
-          aria-current={activeView === "calls" ? "page" : undefined}
-          onClick={() => setActiveView("calls")}
+          aria-current={route.kind === "app" && activeView === "calls" ? "page" : undefined}
+          onClick={() => navigateToView("calls")}
         >
           <AudioLines size={20} strokeWidth={2.25} aria-hidden="true" />
           <span>Calls</span>
@@ -760,8 +928,8 @@ export function App() {
           type="button"
           className="bottom-nav-link"
           aria-label="Bills"
-          aria-current={activeView === "bills" ? "page" : undefined}
-          onClick={() => setActiveView("bills")}
+          aria-current={route.kind === "app" && activeView === "bills" ? "page" : undefined}
+          onClick={() => navigateToView("bills")}
         >
           <FileText size={20} strokeWidth={2.25} aria-hidden="true" />
           <span>Bills</span>
@@ -770,8 +938,8 @@ export function App() {
           type="button"
           className="bottom-nav-link"
           aria-label="Reminders"
-          aria-current={activeView === "reminders" ? "page" : undefined}
-          onClick={() => setActiveView("reminders")}
+          aria-current={route.kind === "app" && activeView === "reminders" ? "page" : undefined}
+          onClick={() => navigateToView("reminders")}
         >
           <Bell size={20} strokeWidth={2.25} aria-hidden="true" />
           <span className="bottom-nav-label-full" aria-hidden="true">Reminders</span>

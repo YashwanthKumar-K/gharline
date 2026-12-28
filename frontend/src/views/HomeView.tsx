@@ -2,11 +2,12 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   Bookmark,
-  Check,
+  Camera,
   CheckCircle2,
   Circle,
   Clock,
   FileText,
+  Keyboard,
   Loader2,
   Mic,
   PhoneCall,
@@ -78,6 +79,7 @@ interface HomeViewProps {
   onSelectProfile: (profileId: string) => void;
   onOpenFamily: () => void;
   onOpenReminders?: () => void;
+  onSnapBill?: (file: File) => void;
   onDataChanged: () => void;
   onLastCallUpdated: (profileId: string, iso: string) => void;
 }
@@ -101,6 +103,13 @@ const ITEM_FILTER_OPTIONS: Array<{ value: "open" | "resolved" | "all"; label: st
   { value: "all", label: "All" },
 ];
 
+const WEEKLY_CALL_TARGET = 4;
+const AVATAR_RING_RADIUS = 26;
+const AVATAR_RING_CIRCUMFERENCE = 2 * Math.PI * AVATAR_RING_RADIUS;
+const SWIPE_LOCK_PX = 8;
+const SWIPE_THRESHOLD_PX = 80;
+const SWIPE_MAX_PX = 128;
+
 function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "No date";
   const parsed = new Date(iso);
@@ -111,6 +120,40 @@ function formatDateTime(iso: string | null | undefined): string {
     hour: "numeric",
     minute: "2-digit",
   });
+}
+
+function getDaysSince(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const parsed = new Date(iso).getTime();
+  if (!Number.isFinite(parsed)) return null;
+  const diff = Date.now() - parsed;
+  if (diff <= 0) return 0;
+  return Math.floor(diff / 86_400_000);
+}
+
+function getRingFreshness(daysAgo: number | null): {
+  tone: "fresh" | "warm" | "due";
+  fraction: number;
+} {
+  if (daysAgo !== null && daysAgo <= 2) {
+    return {
+      tone: "fresh",
+      fraction: daysAgo === 0 ? 1 : daysAgo === 1 ? 0.85 : 0.72,
+    };
+  }
+  if (daysAgo !== null && daysAgo <= 4) {
+    return {
+      tone: "warm",
+      fraction: daysAgo === 3 ? 0.52 : 0.36,
+    };
+  }
+  return {
+    tone: "due",
+    fraction:
+      daysAgo === null
+        ? 0.1
+        : Math.max(0.12, 0.24 - Math.min(daysAgo - 5, 6) * 0.02),
+  };
 }
 
 function formatLanguageHint(
@@ -127,6 +170,43 @@ function formatLanguageHint(
   return `${langName} or English`;
 }
 
+function ensureQuestionMark(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed || /[?.!\u0964]$/.test(trimmed)) return trimmed;
+  return `${trimmed}?`;
+}
+
+function formatCallQuestion(
+  item: OpenItem,
+  preferLocal: boolean
+): {
+  primary: string;
+  secondary: string | null;
+  primaryIsLocal: boolean;
+} {
+  const enRaw = item.title_en.trim();
+  const localRaw = (item.title_local || item.title_te || "").trim();
+  const hasDistinctLocal = Boolean(localRaw) && localRaw !== enRaw;
+  const enDisplay =
+    item.item_kind === "question" || item.item_kind === "follow_up"
+      ? ensureQuestionMark(enRaw)
+      : enRaw;
+
+  if (hasDistinctLocal && preferLocal) {
+    return {
+      primary: localRaw,
+      secondary: enDisplay,
+      primaryIsLocal: true,
+    };
+  }
+
+  return {
+    primary: enDisplay,
+    secondary: hasDistinctLocal ? localRaw : null,
+    primaryIsLocal: false,
+  };
+}
+
 function ListSkeleton({ rows = 3 }: { rows?: number }) {
   return (
     <div className="stack-4" aria-busy="true" aria-label="Loading items">
@@ -134,13 +214,261 @@ function ListSkeleton({ rows = 3 }: { rows?: number }) {
         <div
           key={idx}
           className="hairline-row"
-          style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: "var(--space-2)",
+          }}
         >
-          <div className="skeleton-line" style={{ width: idx % 2 === 0 ? "72%" : "58%" }} />
+          <div
+            className="skeleton-line"
+            style={{ width: idx % 2 === 0 ? "72%" : "58%" }}
+          />
           <div className="skeleton-line skeleton-line-sm" style={{ width: "36%" }} />
         </div>
       ))}
     </div>
+  );
+}
+
+interface SwipeableOpenItemProps {
+  item: OpenItem;
+  isIndic: boolean;
+  htmlLang: string;
+  isPending: boolean;
+  doneLabel: string;
+  snoozeLabel: string;
+  onUpdateStatus: (item: OpenItem, status: ItemStatus) => void;
+}
+
+function SwipeableOpenItem({
+  item,
+  isIndic,
+  htmlLang,
+  isPending,
+  doneLabel,
+  snoozeLabel,
+  onUpdateStatus,
+}: SwipeableOpenItemProps) {
+  const isResolved = item.status === "resolved";
+  const isDeferred = item.status === "deferred";
+  const canSwipeRight = !isPending && !isResolved;
+  const canSwipeLeft = !isPending && !isDeferred;
+  const nextToggleStatus: ItemStatus = isResolved ? "open" : "resolved";
+  const localText = (item.title_local || item.title_te || "").trim();
+  const showLocal = Boolean(localText) && localText !== item.title_en.trim();
+
+  const [dragX, setDragX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+
+  const gestureRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    locked: boolean;
+    cancelled: boolean;
+  } | null>(null);
+
+  const resetSwipe = useCallback(() => {
+    gestureRef.current = null;
+    setDragging(false);
+    setDragX(0);
+  }, []);
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (isPending || (!canSwipeRight && !canSwipeLeft)) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target?.closest(
+        'button, a, input, select, textarea, [role="button"]'
+      )
+    ) {
+      return;
+    }
+
+    gestureRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      locked: false,
+      cancelled: false,
+    };
+  };
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const g = gestureRef.current;
+    if (!g || g.pointerId !== event.pointerId || g.cancelled) return;
+
+    const dx = event.clientX - g.startX;
+    const dy = event.clientY - g.startY;
+
+    if (!g.locked) {
+      if (Math.abs(dy) > SWIPE_LOCK_PX && Math.abs(dy) >= Math.abs(dx)) {
+        g.cancelled = true;
+        return;
+      }
+      if (Math.abs(dx) > SWIPE_LOCK_PX && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        if ((dx > 0 && !canSwipeRight) || (dx < 0 && !canSwipeLeft)) {
+          g.cancelled = true;
+          return;
+        }
+        g.locked = true;
+        setDragging(true);
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+          // Ignore capture failures on unsupported pointers.
+        }
+      } else {
+        return;
+      }
+    }
+
+    const minX = canSwipeLeft ? -SWIPE_MAX_PX : 0;
+    const maxX = canSwipeRight ? SWIPE_MAX_PX : 0;
+    const clamped = Math.max(minX, Math.min(maxX, dx));
+    setDragX(clamped);
+  };
+
+  const finishGesture = (event: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const g = gestureRef.current;
+    if (!g || g.pointerId !== event.pointerId) return;
+
+    const finalDx = event.clientX - g.startX;
+    const wasLocked = g.locked && !g.cancelled;
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+        // Ignore release errors.
+      }
+    }
+    resetSwipe();
+
+    if (cancelled || !wasLocked) return;
+    if (canSwipeRight && finalDx >= SWIPE_THRESHOLD_PX) {
+      onUpdateStatus(item, "resolved");
+    } else if (canSwipeLeft && finalDx <= -SWIPE_THRESHOLD_PX) {
+      onUpdateStatus(item, "deferred");
+    }
+  };
+
+  const showDoneBg = dragX > 4;
+  const showSnoozeBg = dragX < -4;
+
+  return (
+    <li className="swipe-item-wrap">
+      {showDoneBg ? (
+        <div className="swipe-item-bg-done" aria-hidden="true">
+          <CheckCircle2 size={20} strokeWidth={2.25} />
+          <span>{doneLabel}</span>
+        </div>
+      ) : null}
+      {showSnoozeBg ? (
+        <div className="swipe-item-bg-snooze" aria-hidden="true">
+          <span>{snoozeLabel}</span>
+          <Clock size={20} strokeWidth={2.25} />
+        </div>
+      ) : null}
+
+      <div
+        className="swipe-item-card"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={(e) => finishGesture(e, false)}
+        onPointerCancel={(e) => finishGesture(e, true)}
+        style={{
+          display: "flex",
+          alignItems: "flex-start",
+          gap: "var(--space-4)",
+          transform: dragX === 0 ? undefined : `translateX(${dragX}px)`,
+          transition: dragging ? "none" : "transform 160ms ease-out",
+        }}
+      >
+        <button
+          type="button"
+          className={`pb-item-toggle pb-item-toggle-${item.status}`}
+          data-state={item.status}
+          disabled={isPending}
+          aria-label={
+            isResolved
+              ? `Reopen "${item.title_en}"`
+              : `${doneLabel}: "${item.title_en}"`
+          }
+          onClick={() => onUpdateStatus(item, nextToggleStatus)}
+        >
+          {isPending ? (
+            <Loader2 size={20} strokeWidth={2} className="spinner" aria-hidden="true" />
+          ) : isResolved ? (
+            <CheckCircle2 size={20} strokeWidth={2} aria-hidden="true" />
+          ) : isDeferred ? (
+            <Clock size={20} strokeWidth={2} aria-hidden="true" />
+          ) : (
+            <Circle size={20} strokeWidth={2.5} aria-hidden="true" />
+          )}
+        </button>
+
+        <div style={{ flex: "1 1 auto", minWidth: 0 }}>
+          <p
+            className="type-body-large m0"
+            style={{
+              fontWeight: 600,
+              textDecoration: isResolved ? "line-through" : "none",
+            }}
+          >
+            {item.title_en}
+          </p>
+          {showLocal ? (
+            <p
+              lang={detectIndicLang(localText, isIndic ? htmlLang : "en")}
+              className="type-body-large m0 muted"
+              style={{ marginTop: "var(--space-2)" }}
+            >
+              {localText}
+            </p>
+          ) : null}
+          <div
+            className="row-wrap"
+            style={{
+              marginTop: "var(--space-2)",
+              gap: "var(--space-2)",
+              alignItems: "center",
+            }}
+          >
+            <span
+              className={`pb-status-stamp pb-status-${item.status}`}
+              style={{ fontSize: "0.875rem" }}
+            >
+              {ITEM_STATUS_LABELS[item.status]}
+            </span>
+            <span className="muted" style={{ fontSize: "0.875rem" }}>
+              {ITEM_KIND_LABELS[item.item_kind] ?? item.item_kind}
+            </span>
+            {item.due_hint ? (
+              <span className="muted" style={{ fontSize: "0.875rem" }}>
+                {item.due_hint}
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="pb-btn pb-btn-white pb-btn-shadow"
+          disabled={isPending}
+          style={{ flexShrink: 0 }}
+          onClick={() =>
+            onUpdateStatus(
+              item,
+              isDeferred || isResolved ? "open" : "deferred"
+            )
+          }
+        >
+          {isDeferred || isResolved ? "Reopen" : snoozeLabel}
+        </button>
+      </div>
+    </li>
   );
 }
 
@@ -156,9 +484,11 @@ export function HomeView({
   onSelectProfile,
   onOpenFamily: _onOpenFamily,
   onOpenReminders,
+  onSnapBill,
   onDataChanged,
   onLastCallUpdated,
 }: HomeViewProps) {
+  const noteFormId = useId();
   const noteInputId = useId();
   const itemTitleEnId = useId();
   const itemTitleLocalId = useId();
@@ -167,6 +497,7 @@ export function HomeView({
   const scriptLocalId = useId();
   const speakerSelectId = useId();
   const debriefInputId = useId();
+  const billSnapInputRef = useRef<HTMLInputElement>(null);
 
   const langMap = useMemo(() => {
     const map = new Map<string, LanguageInfo>();
@@ -191,7 +522,8 @@ export function HomeView({
   const [loadingData, setLoadingData] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Voice/Text note composer
+  // Mic-first note capture state (typing collapsed by default)
+  const [showTypeNote, setShowTypeNote] = useState(false);
   const [noteText, setNoteText] = useState("");
   const [noteBusy, setNoteBusy] = useState(false);
   const [loadingSampleNote, setLoadingSampleNote] = useState<
@@ -268,7 +600,6 @@ export function HomeView({
     [selectedSpeaker, speakerChoices]
   );
 
-  // Keep selectedSpeaker valid when speakers list refreshes for active profile's language
   useEffect(() => {
     if (speakerChoices.length === 0) return;
     setSelectedSpeaker((prev) => {
@@ -318,7 +649,6 @@ export function HomeView({
   const ttsModelLabelRef = useRef(ttsModelLabel);
   ttsModelLabelRef.current = ttsModelLabel;
 
-  // Clear stale cross-profile data immediately before loading the new profile's data
   useEffect(() => {
     let cancelled = false;
 
@@ -336,6 +666,7 @@ export function HomeView({
       latencyMs: null,
       playSignal: 0,
     });
+    setShowTypeNote(false);
     setNoteText("");
     setNoteNotice(null);
     setCardNotice(null);
@@ -400,15 +731,17 @@ export function HomeView({
     };
   }, [profile.id]);
 
+  const openOnlyItems = useMemo(
+    () => openItems.filter((item) => item.status === "open"),
+    [openItems]
+  );
+
   const filteredItems = useMemo(() => {
     if (itemFilter === "all") return openItems;
     return openItems.filter((item) => item.status === itemFilter);
   }, [itemFilter, openItems]);
 
-  const openCount = useMemo(
-    () => openItems.filter((item) => item.status === "open").length,
-    [openItems]
-  );
+  const openCount = openOnlyItems.length;
 
   const callDates = useMemo<Array<string | null | undefined>>(() => {
     const dates: Array<string | null | undefined> = debriefs.map(
@@ -428,6 +761,22 @@ export function HomeView({
     }
     return dates;
   }, [profile.last_call_at, debriefs]);
+
+  const callsThisWeek = useMemo(() => {
+    const nowMs = Date.now();
+    const weekStartMs = nowMs - 7 * 86_400_000;
+    let count = 0;
+    for (const raw of callDates) {
+      if (!raw) continue;
+      const ms = new Date(raw).getTime();
+      if (Number.isFinite(ms) && ms >= weekStartMs && ms <= nowMs + 60_000) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [callDates]);
+
+  const kolamProgressLevel = Math.min(1, callsThisWeek / WEEKLY_CALL_TARGET);
 
   const callStreak = useMemo(() => computeCallStreak(callDates), [callDates]);
   const heatmapWeeks = useMemo(
@@ -472,9 +821,7 @@ export function HomeView({
       (item) => item.status === "resolved" && isSameMonth(item.resolved_at)
     ).length;
 
-    const firstWithHint = openItems.find(
-      (item) => item.status === "open" && item.due_hint?.trim()
-    );
+    const firstWithHint = openOnlyItems.find((item) => item.due_hint?.trim());
     const nextCallLabel =
       firstWithHint?.due_hint?.trim() ||
       (openCount > 0
@@ -487,7 +834,7 @@ export function HomeView({
       resolvedCount,
       nextCallLabel,
     };
-  }, [debriefs, openCount, openItems, profile.last_call_at]);
+  }, [debriefs, openCount, openItems, openOnlyItems, profile.last_call_at]);
 
   const scriptDirty = callCard !== null && scriptDraft !== callCard.script_local;
 
@@ -607,6 +954,31 @@ export function HomeView({
     }
   };
 
+  const handleBillSnapChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size === 0) {
+      setNoteNotice({
+        tone: "error",
+        text: "Selected photo is empty. Retake or pick a clear bill image.",
+      });
+      return;
+    }
+    if (onSnapBill) {
+      setNoteNotice({
+        tone: "info",
+        text: "Opening Bills to scan this photo.",
+      });
+      onSnapBill(file);
+    } else {
+      setNoteNotice({
+        tone: "info",
+        text: "Open the Bills tab to scan a bill photo.",
+      });
+    }
+  };
+
   const handleAddOpenItem = async (event: React.FormEvent) => {
     event.preventDefault();
     const titleEn = newTitleEn.trim();
@@ -644,11 +1016,15 @@ export function HomeView({
     setItemError(null);
     try {
       const updated = await updateOpenItem(item.id, { status });
-      setOpenItems((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
+      setOpenItems((prev) =>
+        prev.map((row) => (row.id === updated.id ? updated : row))
+      );
       onDataChanged();
     } catch (err) {
       setItemError(
-        err instanceof ApiError ? err.message : "Could not update item status. Retry."
+        err instanceof ApiError
+          ? err.message
+          : "Could not update item status. Retry."
       );
     } finally {
       setItemPendingId(null);
@@ -752,7 +1128,7 @@ export function HomeView({
           res.warnings.length > 0
             ? `Audio ready with notice: ${res.warnings.join(" ")}`
             : res.cache_hit
-              ? "Loaded saved audio from cache (₹0.00)."
+              ? "Loaded saved audio from cache (\u20B90.00)."
               : "Call card audio ready.",
       });
       onDataChanged();
@@ -888,7 +1264,6 @@ export function HomeView({
     recordBtn?.focus({ preventScroll: true });
   }, []);
 
-  // Track member switches for banner kolam redraw & reset recording state
   useEffect(() => {
     if (prevProfileIdRef.current !== profile.id) {
       prevProfileIdRef.current = profile.id;
@@ -912,10 +1287,13 @@ export function HomeView({
     micLevelRef.current = level;
   }, []);
 
-  // Pre-fill note draft if shared from OS Web Share Target
+  // Pre-fill note draft and open typing area when shared from OS Web Share Target
   useEffect(() => {
     if (!sharedNoteText || loadingData) return;
-    setNoteText((prev) => (prev.trim() ? `${prev.trim()}\n${sharedNoteText}` : sharedNoteText));
+    setShowTypeNote(true);
+    setNoteText((prev) =>
+      prev.trim() ? `${prev.trim()}\n${sharedNoteText}` : sharedNoteText
+    );
     setNoteNotice({
       tone: "info",
       text: "Shared note loaded. Press Save note to extract open items.",
@@ -924,16 +1302,13 @@ export function HomeView({
   }, [loadingData, onConsumedSharedNote, sharedNoteText]);
 
   const memoryCount = profile.memory_count ?? profile.memory_snippets.length;
-  const openCountForNudge = openItems.filter((item) => item.status === "open").length;
-  const daysSinceLastCall = useMemo(() => {
-    if (!profile.last_call_at) return null;
-    const ms = Date.now() - new Date(profile.last_call_at).getTime();
-    if (!Number.isFinite(ms)) return null;
-    return Math.floor(ms / 86_400_000);
-  }, [profile.last_call_at]);
+  const daysSinceLastCall = useMemo(
+    () => getDaysSince(profile.last_call_at),
+    [profile.last_call_at]
+  );
   const showOverdueNudge =
     !loadingData &&
-    openCountForNudge > 0 &&
+    openCount > 0 &&
     (daysSinceLastCall === null || daysSinceLastCall >= 5);
   const telHref = profile.phone_number
     ? `tel:${profile.phone_number.replace(/[^\d+]/g, "")}`
@@ -946,11 +1321,100 @@ export function HomeView({
   const activeSwatchIdx = getMemberSwatchIndex(activeProfileIndex);
   const bannerKolamMode = isRecordingNote ? "recording" : bannerBaseMode;
   const bannerDrawKey = `${profile.id}-${bannerSwitchSeq}`;
-  const showMobileRecordFab = !loadingData && !noteBusy && !heroRecordInView;
+  const showMobileRecordDock = !loadingData && !noteBusy && !heroRecordInView;
+  const topCallQuestions = openOnlyItems.slice(0, 3);
+  const preferLocalQuestions = isIndic;
 
   return (
     <div className="stack-6">
-      {/* Full-width Painted-Sign Person Banner (member switcher on right ONLY if >1 member) */}
+      {/* 1. Family Avatar Ring Row */}
+      {profiles.length > 0 ? (
+        <nav
+          aria-label="Switch family member"
+          className="avatar-ring-strip"
+        >
+          {profiles.map((person, index) => {
+            const active = person.id === profile.id;
+            const swatchIdx = getMemberSwatchIndex(index);
+            const daysAgo = getDaysSince(person.last_call_at);
+            const { tone, fraction } = getRingFreshness(daysAgo);
+            const dashOffset = AVATAR_RING_CIRCUMFERENCE * (1 - fraction);
+            const statusText =
+              tone === "fresh"
+                ? "Called recently"
+                : tone === "warm"
+                  ? "Due soon"
+                  : "Time to call";
+            const daysSub =
+              daysAgo === null
+                ? "New"
+                : daysAgo === 0
+                  ? "Today"
+                  : `${daysAgo}d ago`;
+            const daysAria =
+              daysAgo === null
+                ? "No calls logged yet"
+                : daysAgo === 0
+                  ? "Today"
+                  : `${daysAgo} ${daysAgo === 1 ? "day ago" : "days ago"}`;
+            const nameLang = detectIndicLang(person.display_name, "en");
+
+            return (
+              <button
+                key={person.id}
+                type="button"
+                className="avatar-ring-btn"
+                aria-pressed={active}
+                aria-label={`${person.display_name}${person.relationship ? ` (${person.relationship})` : ""} — ${statusText}, ${daysAria}`}
+                onClick={() => onSelectProfile(person.id)}
+              >
+                <span className={`avatar-ring-wrap avatar-ring-${tone}`}>
+                  <svg
+                    viewBox="0 0 60 60"
+                    className={`avatar-ring-svg avatar-ring-${tone}`}
+                    aria-hidden="true"
+                    focusable="false"
+                  >
+                    <circle
+                      cx={30}
+                      cy={30}
+                      r={AVATAR_RING_RADIUS}
+                      fill="none"
+                      strokeWidth={4}
+                      strokeOpacity={0.22}
+                    />
+                    <circle
+                      cx={30}
+                      cy={30}
+                      r={AVATAR_RING_RADIUS}
+                      fill="none"
+                      strokeWidth={4}
+                      strokeLinecap="round"
+                      strokeDasharray={AVATAR_RING_CIRCUMFERENCE}
+                      strokeDashoffset={dashOffset}
+                    />
+                  </svg>
+                  <MonogramAvatar
+                    name={person.display_name}
+                    seed={person.id}
+                    size="md"
+                    colorIndex={swatchIdx}
+                  />
+                </span>
+                <span
+                  lang={nameLang !== "en" ? nameLang : undefined}
+                  className="avatar-ring-label"
+                >
+                  {person.display_name}
+                </span>
+                <span className="avatar-ring-sub">{daysSub}</span>
+              </button>
+            );
+          })}
+        </nav>
+      ) : null}
+
+      {/* Clean Painted-Sign Person Banner with Kolam Progress */}
       <section
         aria-labelledby="home-heading"
         className={`pb-person-banner member-swatch-${activeSwatchIdx}`}
@@ -963,7 +1427,7 @@ export function HomeView({
             alignItems: "center",
             gap: "var(--space-4)",
             minWidth: 0,
-            flex: "0 1 auto",
+            flex: "1 1 auto",
           }}
         >
           <MonogramAvatar
@@ -996,7 +1460,7 @@ export function HomeView({
 
             <div className="pb-person-meta">
               {profile.relationship ? <span>{profile.relationship}</span> : null}
-              <span>{langName} call desk</span>
+              <span>{langName}</span>
               <span>
                 {profile.last_call_at
                   ? `Last call ${formatDateTime(profile.last_call_at)}`
@@ -1018,6 +1482,10 @@ export function HomeView({
                 </span>
               ) : null}
             </div>
+
+            <p className="kolam-progress-caption m0">
+              {callsThisWeek}/{WEEKLY_CALL_TARGET} calls this week
+            </p>
           </div>
         </div>
 
@@ -1027,56 +1495,10 @@ export function HomeView({
             mode={bannerKolamMode}
             drawKey={bannerDrawKey}
             micLevelRef={micLevelRef}
+            progressLevel={kolamProgressLevel}
             className="pb-kolam-banner-svg"
           />
         </div>
-
-        {profiles.length > 1 ? (
-          <nav
-            aria-label="Switch active family member"
-            className="pb-member-switcher mobile-chip-strip"
-            style={{
-              alignItems: "center",
-            }}
-          >
-            {profiles.map((person, index) => {
-              const active = person.id === profile.id;
-              const swatchIdx = getMemberSwatchIndex(index);
-              const meta = langMap.get(person.language_code);
-              const tag =
-                meta?.native_name ?? person.native_name ?? meta?.name ?? person.language_code;
-              const personHtmlLang = toHtmlLang(person.language_code);
-
-              return (
-                <button
-                  key={person.id}
-                  type="button"
-                  className={`pb-profile-tab member-swatch-${swatchIdx}`}
-                  aria-pressed={active}
-                  data-active={active ? "true" : undefined}
-                  onClick={() => onSelectProfile(person.id)}
-                >
-                  <MonogramAvatar
-                    name={person.display_name}
-                    seed={person.id}
-                    size="sm"
-                    colorIndex={swatchIdx}
-                  />
-                  <span>{person.display_name}</span>
-                  <span
-                    lang={personHtmlLang !== "en" ? personHtmlLang : undefined}
-                    className="pb-profile-tab-lang"
-                  >
-                    {tag}
-                  </span>
-                  {active ? (
-                    <Check size={16} strokeWidth={2.5} aria-hidden="true" />
-                  ) : null}
-                </button>
-              );
-            })}
-          </nav>
-        ) : null}
       </section>
 
       {showOverdueNudge ? (
@@ -1094,13 +1516,17 @@ export function HomeView({
         >
           <span
             className="type-body-medium"
-            style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-2)" }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "var(--space-2)",
+            }}
           >
             <Clock size={18} strokeWidth={2} aria-hidden="true" />
             <span>
               {daysSinceLastCall === null
-                ? `No calls logged with ${profile.display_name} yet (${openCountForNudge} open ${openCountForNudge === 1 ? "item" : "items"} waiting).`
-                : `${daysSinceLastCall} days since your last call with ${profile.display_name} (${openCountForNudge} open ${openCountForNudge === 1 ? "item" : "items"} waiting).`}
+                ? `No calls logged with ${profile.display_name} yet (${openCount} open ${openCount === 1 ? "item" : "items"} waiting).`
+                : `${daysSinceLastCall} days since your last call with ${profile.display_name} (${openCount} open ${openCount === 1 ? "item" : "items"} waiting).`}
             </span>
           </span>
           {onOpenReminders ? (
@@ -1121,12 +1547,16 @@ export function HomeView({
         </Banner>
       ) : null}
 
-      {/* BAND 1: 60% / 40% Split (Capture + Open Items + Recent Moments | Sticky Cobalt Call Card) */}
+      {/* BAND 1: 60% / 40% Split (Mic-first Capture + Swipeable Open Items | Before You Call + Sticky Cobalt Call Card) */}
       <div className="pb-desk-grid">
         {/* Left column (60%) */}
         <div className="stack-6" style={{ minWidth: 0 }}>
-          {/* Capture Note Block */}
-          <section id="section-notes" aria-labelledby="capture-heading" className="pb-capture-block stack-4">
+          {/* 3. Mic-first Capture Block + 4. Bill Snap */}
+          <section
+            id="section-notes"
+            aria-labelledby="capture-heading"
+            className="pb-capture-block stack-4"
+          >
             <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
               <h2
                 id="capture-heading"
@@ -1135,7 +1565,10 @@ export function HomeView({
               >
                 Capture a note
               </h2>
-              <p className="m0 muted prose-measure" style={{ fontSize: "0.875rem", lineHeight: 1.45 }}>
+              <p
+                className="m0 muted prose-measure"
+                style={{ fontSize: "0.875rem", lineHeight: 1.45 }}
+              >
                 Record a clip or type a line in {languageHint} to pull out open items.
               </p>
             </div>
@@ -1143,7 +1576,8 @@ export function HomeView({
             <div ref={heroRecordWrapRef}>
               <VoiceRecorder
                 variant="hero"
-                idleLabel="Record voice note"
+                holdToTalk={true}
+                idleLabel="Hold to talk"
                 uploadLabel="Upload clip"
                 languageHint={languageHint}
                 busy={noteBusy}
@@ -1155,66 +1589,108 @@ export function HomeView({
               />
             </div>
 
-            <form
-              onSubmit={handleSaveTextNote}
-              style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}
-            >
-              <label
-                htmlFor={noteInputId}
-                style={{ fontSize: "0.875rem", fontWeight: 700, lineHeight: 1.35 }}
+            <div className="desk-quick-actions">
+              <button
+                type="button"
+                className="type-instead-toggle"
+                aria-expanded={showTypeNote}
+                aria-controls={noteFormId}
+                onClick={() => setShowTypeNote((prev) => !prev)}
               >
-                Or type a note
-              </label>
-              <div
+                <Keyboard size={18} strokeWidth={2} aria-hidden="true" />
+                <span>{showTypeNote ? "Hide typing" : "Type instead"}</span>
+              </button>
+
+              <input
+                ref={billSnapInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleBillSnapChange}
+                aria-label="Snap bill"
+                style={{ display: "none" }}
+              />
+              <button
+                type="button"
+                className="bill-snap-btn"
+                disabled={noteBusy}
+                aria-label="Snap bill"
+                onClick={() => billSnapInputRef.current?.click()}
+              >
+                <Camera size={18} strokeWidth={2} aria-hidden="true" />
+                <span>Snap bill</span>
+              </button>
+            </div>
+
+            {showTypeNote ? (
+              <form
+                id={noteFormId}
+                onSubmit={handleSaveTextNote}
                 style={{
                   display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "flex-end",
-                  gap: "var(--space-4)",
+                  flexDirection: "column",
+                  gap: "var(--space-2)",
                 }}
               >
-                <textarea
-                  id={noteInputId}
-                  className="m3-input m3-textarea"
-                  lang={detectIndicLang(noteText, htmlLang)}
-                  placeholder="Example: Doctor appointment shifted to Monday morning, ask about BP tablets."
-                  value={noteText}
-                  onChange={(e) => setNoteText(e.target.value)}
-                  disabled={noteBusy}
-                  rows={3}
-                  style={{
-                    resize: "none",
-                    fontSize: "1rem",
-                    flex: "1 1 16rem",
-                  }}
-                />
-                <button
-                  type="submit"
-                  className="pb-btn pb-btn-green pb-btn-shadow"
-                  disabled={noteBusy || !noteText.trim()}
-                  aria-busy={noteBusy}
-                  style={{ flexShrink: 0 }}
+                <label
+                  htmlFor={noteInputId}
+                  style={{ fontSize: "0.875rem", fontWeight: 700, lineHeight: 1.35 }}
                 >
-                  {noteBusy ? (
-                    <>
-                      <Loader2 size={20} strokeWidth={2} className="spinner" aria-hidden="true" />
-                      <span>Saving note…</span>
-                    </>
-                  ) : (
-                    <span>Save note</span>
-                  )}
-                </button>
-              </div>
-            </form>
+                  Or type a note
+                </label>
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    alignItems: "flex-end",
+                    gap: "var(--space-4)",
+                  }}
+                >
+                  <textarea
+                    id={noteInputId}
+                    className="m3-input m3-textarea"
+                    lang={detectIndicLang(noteText, htmlLang)}
+                    placeholder="Example: Doctor appointment shifted to Monday morning, ask about BP tablets."
+                    value={noteText}
+                    onChange={(e) => setNoteText(e.target.value)}
+                    disabled={noteBusy}
+                    rows={3}
+                    style={{
+                      resize: "none",
+                      fontSize: "1rem",
+                      flex: "1 1 16rem",
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    className="pb-btn pb-btn-green pb-btn-shadow"
+                    disabled={noteBusy || !noteText.trim()}
+                    aria-busy={noteBusy}
+                    style={{ flexShrink: 0 }}
+                  >
+                    {noteBusy ? (
+                      <>
+                        <Loader2
+                          size={20}
+                          strokeWidth={2}
+                          className="spinner"
+                          aria-hidden="true"
+                        />
+                        <span>Saving note…</span>
+                      </>
+                    ) : (
+                      <span>Save note</span>
+                    )}
+                  </button>
+                </div>
+              </form>
+            ) : null}
 
             <div className="docs-sample-strip">
               <div className="row-wrap">
                 <span className="docs-status-badge docs-status-marigold">
                   <AlertTriangle size={16} strokeWidth={2.25} aria-hidden="true" />
                   <span>Sample data</span>
-                </span>
-                <span className="type-body-small muted">
-                  Try synthetic voice notes without a microphone:
                 </span>
               </div>
               <div className="docs-action-row">
@@ -1226,7 +1702,12 @@ export function HomeView({
                   onClick={() => handleLoadSampleNote("tenglish")}
                 >
                   {loadingSampleNote === "tenglish" ? (
-                    <Loader2 size={18} strokeWidth={2.25} className="spinner" aria-hidden="true" />
+                    <Loader2
+                      size={18}
+                      strokeWidth={2.25}
+                      className="spinner"
+                      aria-hidden="true"
+                    />
                   ) : (
                     <Volume2 size={18} strokeWidth={2.25} aria-hidden="true" />
                   )}
@@ -1240,7 +1721,12 @@ export function HomeView({
                   onClick={() => handleLoadSampleNote("hinglish")}
                 >
                   {loadingSampleNote === "hinglish" ? (
-                    <Loader2 size={18} strokeWidth={2.25} className="spinner" aria-hidden="true" />
+                    <Loader2
+                      size={18}
+                      strokeWidth={2.25}
+                      className="spinner"
+                      aria-hidden="true"
+                    />
                   ) : (
                     <Volume2 size={18} strokeWidth={2.25} aria-hidden="true" />
                   )}
@@ -1258,10 +1744,17 @@ export function HomeView({
             </div>
           </section>
 
-          {/* Open Items Block with Vermilion Header Bar */}
-          <section id="section-items" aria-labelledby="items-heading" className="pb-open-block">
+          {/* 5. Swipeable Open Items Block with Vermilion Header Bar */}
+          <section
+            id="section-items"
+            aria-labelledby="items-heading"
+            className="pb-open-block"
+          >
             <div className="pb-open-header">
-              <div className="row-wrap" style={{ alignItems: "center", gap: "var(--space-4)" }}>
+              <div
+                className="row-wrap"
+                style={{ alignItems: "center", gap: "var(--space-4)" }}
+              >
                 <h2
                   id="items-heading"
                   className="m0"
@@ -1290,13 +1783,21 @@ export function HomeView({
             </div>
 
             <div className="pb-block-body stack-4">
-              <div>
+              <div
+                className="row-between"
+                style={{ alignItems: "center", gap: "var(--space-2)" }}
+              >
                 <SegmentedControl
                   label="Filter open items"
                   options={ITEM_FILTER_OPTIONS}
                   value={itemFilter}
                   onChange={setItemFilter}
                 />
+                {!loadingData && filteredItems.length > 0 ? (
+                  <span className="muted" style={{ fontSize: "0.875rem" }}>
+                    Swipe right to finish, left to snooze
+                  </span>
+                ) : null}
               </div>
 
               {showAddItem ? (
@@ -1421,111 +1922,28 @@ export function HomeView({
                 />
               ) : (
                 <ul className="hairline-list">
-                  {filteredItems.map((item) => {
-                    const isResolved = item.status === "resolved";
-                    const isDeferred = item.status === "deferred";
-                    const isPending = itemPendingId === item.id;
-                    const nextStatus: ItemStatus = isResolved ? "open" : "resolved";
-                    const showLocal =
-                      Boolean(item.title_local) &&
-                      item.title_local?.trim() !== item.title_en.trim();
-
-                    return (
-                      <li
-                        key={item.id}
-                        className="hairline-row"
-                        style={{
-                          display: "flex",
-                          alignItems: "flex-start",
-                          gap: "var(--space-4)",
-                        }}
-                      >
-                        <button
-                          type="button"
-                          className={`pb-item-toggle pb-item-toggle-${item.status}`}
-                          data-state={item.status}
-                          disabled={isPending}
-                          aria-label={
-                            isResolved
-                              ? `Reopen "${item.title_en}"`
-                              : `Mark "${item.title_en}" as resolved`
-                          }
-                          onClick={() => handleUpdateItemStatus(item, nextStatus)}
-                        >
-                          {isPending ? (
-                            <Loader2 size={20} strokeWidth={2} className="spinner" aria-hidden="true" />
-                          ) : isResolved ? (
-                            <CheckCircle2 size={20} strokeWidth={2} aria-hidden="true" />
-                          ) : isDeferred ? (
-                            <Clock size={20} strokeWidth={2} aria-hidden="true" />
-                          ) : (
-                            <Circle size={20} strokeWidth={2.5} aria-hidden="true" />
-                          )}
-                        </button>
-
-                        <div style={{ flex: "1 1 auto", minWidth: 0 }}>
-                          <p
-                            className="type-body-large m0"
-                            style={{
-                              fontWeight: 600,
-                              textDecoration: isResolved ? "line-through" : "none",
-                            }}
-                          >
-                            {item.title_en}
-                          </p>
-                          {showLocal ? (
-                            <p
-                              lang={isIndic ? htmlLang : undefined}
-                              className="type-body-large m0 muted"
-                              style={{ marginTop: "var(--space-2)" }}
-                            >
-                              {item.title_local}
-                            </p>
-                          ) : null}
-                          <div
-                            className="row-wrap"
-                            style={{ marginTop: "var(--space-2)", gap: "var(--space-2)", alignItems: "center" }}
-                          >
-                            <span
-                              className={`pb-status-stamp pb-status-${item.status}`}
-                              style={{ fontSize: "0.875rem" }}
-                            >
-                              {ITEM_STATUS_LABELS[item.status]}
-                            </span>
-                            <span className="muted" style={{ fontSize: "0.875rem" }}>
-                              {ITEM_KIND_LABELS[item.item_kind] ?? item.item_kind}
-                            </span>
-                            {item.due_hint ? (
-                              <span className="muted" style={{ fontSize: "0.875rem" }}>
-                                {item.due_hint}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          className="pb-btn pb-btn-white pb-btn-shadow"
-                          disabled={isPending}
-                          onClick={() =>
-                            handleUpdateItemStatus(
-                              item,
-                              isDeferred ? "open" : isResolved ? "open" : "deferred"
-                            )
-                          }
-                        >
-                          {isDeferred || isResolved ? "Reopen" : "Defer"}
-                        </button>
-                      </li>
-                    );
-                  })}
+                  {filteredItems.map((item) => (
+                    <SwipeableOpenItem
+                      key={item.id}
+                      item={item}
+                      isIndic={isIndic}
+                      htmlLang={htmlLang}
+                      isPending={itemPendingId === item.id}
+                      doneLabel="Mark done"
+                      snoozeLabel="Snooze"
+                      onUpdateStatus={handleUpdateItemStatus}
+                    />
+                  ))}
                 </ul>
               )}
             </div>
           </section>
 
           {/* Recent Moments Block */}
-          <section aria-labelledby="moments-heading" className="pb-moments-block stack-4">
+          <section
+            aria-labelledby="moments-heading"
+            className="pb-moments-block stack-4"
+          >
             <h2
               id="moments-heading"
               className="m0 pb-section-rule"
@@ -1566,8 +1984,14 @@ export function HomeView({
                         )}
                       </span>
 
-                      <div className="stack-2" style={{ minWidth: 0, flex: "1 1 auto" }}>
-                        <div className="row-wrap" style={{ gap: "var(--space-2)", alignItems: "center" }}>
+                      <div
+                        className="stack-2"
+                        style={{ minWidth: 0, flex: "1 1 auto" }}
+                      >
+                        <div
+                          className="row-wrap"
+                          style={{ gap: "var(--space-2)", alignItems: "center" }}
+                        >
                           <span className="type-label-large">
                             {note.input_kind === "audio" ? "Voice note" : "Text note"}
                           </span>
@@ -1614,238 +2038,411 @@ export function HomeView({
           </section>
         </div>
 
-        {/* Right sticky column (40%): Solid Cobalt Call Card */}
-        <aside
-          id="section-call-card"
-          className="pb-call-card pb-sticky-card stack-6"
-          aria-labelledby="call-card-heading"
-        >
-          <div className="row-between" style={{ flexWrap: "wrap", gap: "var(--space-4)" }}>
-            <h2
-              id="call-card-heading"
-              className="m0"
-              style={{ fontSize: "1.5rem", fontWeight: 700, lineHeight: 1.25 }}
-            >
-              {langName} call card
-            </h2>
-            <button
-              type="button"
-              className="pb-btn pb-btn-marigold pb-btn-shadow"
-              onClick={handleGenerateCallCard}
-              disabled={generatingCard || loadingData}
-              aria-busy={generatingCard}
-            >
-              {generatingCard ? (
-                <>
-                  <Loader2 size={20} strokeWidth={2} className="spinner" aria-hidden="true" />
-                  <span>Generating…</span>
-                </>
-              ) : (
-                <>
-                  <RefreshCw size={20} strokeWidth={2} aria-hidden="true" />
-                  <span>{callCard ? "Regenerate" : "Generate card"}</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          <div aria-live="polite">
-            {cardNotice ? (
-              <Banner tone={cardNotice.tone} onDismiss={() => setCardNotice(null)}>
-                {cardNotice.text}
-              </Banner>
-            ) : null}
-          </div>
-
-          {loadingData ? (
-            <div className="stack-4" aria-busy="true" aria-label="Loading call card">
-              <div className="skeleton-block pb-call-skeleton" style={{ height: "4rem" }} />
-              <div className="skeleton-block pb-call-skeleton" style={{ height: "4rem" }} />
-              <div className="skeleton-block pb-call-skeleton" style={{ height: "7rem" }} />
+        {/* Right column (40%): 2. "Before you call [Name]" + Sticky Cobalt Call Card */}
+        <div className="stack-6" style={{ minWidth: 0 }}>
+          <section
+            aria-labelledby="before-call-heading"
+            className="before-call-card"
+          >
+            <div className="before-call-header">
+              <div style={{ minWidth: 0 }}>
+                <h2
+                  id="before-call-heading"
+                  className="m0"
+                  style={{ fontSize: "1.25rem", fontWeight: 800, lineHeight: 1.25 }}
+                >
+                  Before you call {profile.display_name}
+                </h2>
+                <p
+                  className="m0"
+                  style={{ fontSize: "0.875rem", fontWeight: 600, lineHeight: 1.35 }}
+                >
+                  Ask on this call
+                </p>
+              </div>
+              <span className="pb-status-stamp pb-status-open tabular-nums">
+                {topCallQuestions.length}/{Math.max(topCallQuestions.length, 3)}
+              </span>
             </div>
-          ) : !callCard ? (
-            <p className="type-body-large m0">
-              Generate a {langName} call card from {profile.display_name}&apos;s open items and recent moments, then read it aloud before calling.
-            </p>
-          ) : (
-            <div className="stack-6">
-              {callCard.openers.length > 0 ? (
-                <div className="stack-2">
-                  <h3
-                    className="type-title-medium m0 pb-call-rule"
-                    style={{ paddingBottom: "var(--space-2)" }}
-                  >
-                    Conversation openers
-                  </h3>
-                  <div>
-                    {callCard.openers.slice(0, 3).map((opener, idx) => {
-                      const showEnSubtitle =
-                        Boolean(opener.en) &&
-                        opener.en.trim() !== opener.local.trim();
-                      return (
-                        <div key={`opener-${idx}`} className="pb-call-rule pb-call-opener">
-                          <p
-                            lang={isIndic ? htmlLang : undefined}
-                            className="pb-call-opener-local m0"
-                          >
-                            {opener.local}
-                          </p>
-                          {showEnSubtitle ? (
-                            <p className="pb-call-opener-en m0">
-                              {opener.en}
-                            </p>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
+
+            {loadingData ? (
+              <div style={{ padding: "var(--space-4)" }}>
+                <ListSkeleton rows={2} />
+              </div>
+            ) : topCallQuestions.length === 0 ? (
+              <div style={{ padding: "var(--space-4)" }}>
+                <p className="type-body-medium m0 muted">All caught up. No open items waiting.</p>
+              </div>
+            ) : (
+              <ul className="before-call-list">
+                {topCallQuestions.map((item) => {
+                  const formatted = formatCallQuestion(item, preferLocalQuestions);
+                  const primaryLang = formatted.primaryIsLocal
+                    ? detectIndicLang(formatted.primary, htmlLang)
+                    : undefined;
+                  const secondaryLang =
+                    formatted.secondary && !formatted.primaryIsLocal
+                      ? detectIndicLang(formatted.secondary, htmlLang)
+                      : undefined;
+
+                  return (
+                    <li
+                      key={item.id}
+                      className="before-call-q"
+                      lang={primaryLang && primaryLang !== "en" ? primaryLang : undefined}
+                    >
+                      <p className="m0" style={{ fontWeight: 700 }}>
+                        {formatted.primary}
+                      </p>
+                      {formatted.secondary ? (
+                        <p
+                          lang={
+                            secondaryLang && secondaryLang !== "en"
+                              ? secondaryLang
+                              : undefined
+                          }
+                          className="m0 muted"
+                          style={{
+                            fontSize: "0.875rem",
+                            lineHeight: 1.45,
+                            marginTop: "var(--space-1)",
+                          }}
+                        >
+                          {formatted.secondary}
+                        </p>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            <div
+              className="desk-quick-actions"
+              style={{ padding: "var(--space-0) var(--space-4) var(--space-4)" }}
+            >
+              {telHref ? (
+                <a
+                  href={telHref}
+                  className="pb-btn pb-btn-green pb-btn-shadow"
+                  aria-label={`Call ${profile.display_name} using your device dialer`}
+                >
+                  <PhoneCall size={18} strokeWidth={2.25} aria-hidden="true" />
+                  <span>Call {profile.display_name}</span>
+                </a>
               ) : null}
 
-              {/* Inline-editable spoken script */}
-              <div className="stack-2">
-                <label htmlFor={scriptLocalId} className="type-title-medium">
-                  Spoken script ({langName})
-                </label>
-                <textarea
-                  id={scriptLocalId}
-                  lang={isIndic ? htmlLang : undefined}
-                  className="m3-input m3-textarea pb-call-input"
-                  rows={7}
-                  value={scriptDraft}
-                  onChange={(e) => setScriptDraft(e.target.value)}
-                  disabled={savingScript}
-                  style={{ fontSize: "1rem" }}
+              <button
+                type="button"
+                className="pb-btn pb-btn-cobalt pb-btn-shadow"
+                onClick={callCard ? handleReadAloud : handleGenerateCallCard}
+                disabled={
+                  loadingData ||
+                  generatingCard ||
+                  readingAloud ||
+                  savingScript ||
+                  (callCard !== null && speakersLoading)
+                }
+                aria-busy={generatingCard || readingAloud}
+              >
+                {generatingCard || readingAloud ? (
+                  <>
+                    <Loader2
+                      size={18}
+                      strokeWidth={2}
+                      className="spinner"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {generatingCard ? "Generating…" : "Preparing audio…"}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 size={18} strokeWidth={2} aria-hidden="true" />
+                    <span>{callCard ? "Read card aloud" : "Generate card"}</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </section>
+
+          <aside
+            id="section-call-card"
+            className="pb-call-card pb-sticky-card stack-6"
+            aria-labelledby="call-card-heading"
+          >
+            <div
+              className="row-between"
+              style={{ flexWrap: "wrap", gap: "var(--space-4)" }}
+            >
+              <h2
+                id="call-card-heading"
+                className="m0"
+                style={{ fontSize: "1.5rem", fontWeight: 700, lineHeight: 1.25 }}
+              >
+                {langName} call card
+              </h2>
+              <button
+                type="button"
+                className="pb-btn pb-btn-marigold pb-btn-shadow"
+                onClick={handleGenerateCallCard}
+                disabled={generatingCard || loadingData}
+                aria-busy={generatingCard}
+              >
+                {generatingCard ? (
+                  <>
+                    <Loader2
+                      size={20}
+                      strokeWidth={2}
+                      className="spinner"
+                      aria-hidden="true"
+                    />
+                    <span>Generating…</span>
+                  </>
+                ) : (
+                  <>
+                    <RefreshCw size={20} strokeWidth={2} aria-hidden="true" />
+                    <span>{callCard ? "Regenerate" : "Generate card"}</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div aria-live="polite">
+              {cardNotice ? (
+                <Banner tone={cardNotice.tone} onDismiss={() => setCardNotice(null)}>
+                  {cardNotice.text}
+                </Banner>
+              ) : null}
+            </div>
+
+            {loadingData ? (
+              <div className="stack-4" aria-busy="true" aria-label="Loading call card">
+                <div
+                  className="skeleton-block pb-call-skeleton"
+                  style={{ height: "4rem" }}
                 />
-                {scriptDirty ? (
-                  <div className="stack-4">
-                    <p className="m0" style={{ fontSize: "0.875rem", lineHeight: 1.45 }}>
-                      Saving edits clears previous audio so playback matches your updated script.
-                    </p>
-                    <div className="row-wrap" style={{ gap: "var(--space-4)" }}>
-                      <button
-                        type="button"
-                        className="pb-btn pb-btn-marigold pb-btn-shadow"
-                        onClick={handleSaveScript}
-                        disabled={savingScript}
-                        aria-busy={savingScript}
-                      >
-                        {savingScript ? "Saving…" : "Save script"}
-                      </button>
-                      <button
-                        type="button"
-                        className="pb-btn pb-btn-white pb-btn-shadow"
-                        onClick={() => setScriptDraft(callCard.script_local)}
-                        disabled={savingScript}
-                      >
-                        Discard edits
-                      </button>
+                <div
+                  className="skeleton-block pb-call-skeleton"
+                  style={{ height: "4rem" }}
+                />
+                <div
+                  className="skeleton-block pb-call-skeleton"
+                  style={{ height: "7rem" }}
+                />
+              </div>
+            ) : !callCard ? (
+              <p className="type-body-large m0">
+                Generate a {langName} call card from {profile.display_name}&apos;s open
+                items and recent moments, then read it aloud before calling.
+              </p>
+            ) : (
+              <div className="stack-6">
+                {callCard.openers.length > 0 ? (
+                  <div className="stack-2">
+                    <h3
+                      className="type-title-medium m0 pb-call-rule"
+                      style={{ paddingBottom: "var(--space-2)" }}
+                    >
+                      Conversation openers
+                    </h3>
+                    <div>
+                      {callCard.openers.slice(0, 3).map((opener, idx) => {
+                        const showEnSubtitle =
+                          Boolean(opener.en) &&
+                          opener.en.trim() !== opener.local.trim();
+                        return (
+                          <div
+                            key={`opener-${idx}`}
+                            className="pb-call-rule pb-call-opener"
+                          >
+                            <p
+                              lang={isIndic ? htmlLang : undefined}
+                              className="pb-call-opener-local m0"
+                            >
+                              {opener.local}
+                            </p>
+                            {showEnSubtitle ? (
+                              <p className="pb-call-opener-en m0">{opener.en}</p>
+                            ) : null}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 ) : null}
-              </div>
 
-              {/* Voice selector + Read card aloud */}
-              <div className="stack-4 pb-call-rule-top">
+                {/* Inline-editable spoken script */}
                 <div className="stack-2">
-                  <label htmlFor={speakerSelectId} className="type-label-large">
-                    {langName} voice
-                    {speakersLoading ? " (loading…)" : ""}
+                  <label htmlFor={scriptLocalId} className="type-title-medium">
+                    Spoken script ({langName})
                   </label>
-                  <select
-                    id={speakerSelectId}
-                    className="m3-input pb-call-input"
-                    value={selectedSpeaker}
-                    onChange={(e) => setSelectedSpeaker(e.target.value)}
-                    disabled={readingAloud || speakersLoading || speakerChoices.length === 0}
-                  >
-                    {speakerChoices.map((choice) => (
-                      <option key={choice.id} value={choice.id}>
-                        {choice.label}
-                      </option>
-                    ))}
-                  </select>
-                  {isFallbackSpeaker ? (
-                    <div className="pb-call-warning" role="note">
-                      <AlertTriangle
-                        size={18}
-                        strokeWidth={2}
-                        aria-hidden="true"
-                        style={{ flexShrink: 0 }}
-                      />
-                      <span>
-                        Using a fallback voice persona because native {langName} voices are not listed in this catalog yet.
-                      </span>
+                  <textarea
+                    id={scriptLocalId}
+                    lang={isIndic ? htmlLang : undefined}
+                    className="m3-input m3-textarea pb-call-input"
+                    rows={7}
+                    value={scriptDraft}
+                    onChange={(e) => setScriptDraft(e.target.value)}
+                    disabled={savingScript}
+                    style={{ fontSize: "1rem" }}
+                  />
+                  {scriptDirty ? (
+                    <div className="stack-4">
+                      <p
+                        className="m0"
+                        style={{ fontSize: "0.875rem", lineHeight: 1.45 }}
+                      >
+                        Saving edits clears previous audio so playback matches your
+                        updated script.
+                      </p>
+                      <div className="row-wrap" style={{ gap: "var(--space-4)" }}>
+                        <button
+                          type="button"
+                          className="pb-btn pb-btn-marigold pb-btn-shadow"
+                          onClick={handleSaveScript}
+                          disabled={savingScript}
+                          aria-busy={savingScript}
+                        >
+                          {savingScript ? "Saving…" : "Save script"}
+                        </button>
+                        <button
+                          type="button"
+                          className="pb-btn pb-btn-white pb-btn-shadow"
+                          onClick={() => setScriptDraft(callCard.script_local)}
+                          disabled={savingScript}
+                        >
+                          Discard edits
+                        </button>
+                      </div>
                     </div>
                   ) : null}
                 </div>
 
-                <div className="row-between" style={{ flexWrap: "wrap", gap: "var(--space-4)" }}>
-                  <div className="row-wrap" style={{ gap: "var(--space-2)" }}>
-                    <button
-                      type="button"
-                      className="pb-btn pb-btn-marigold pb-btn-shadow"
-                      onClick={handleReadAloud}
-                      disabled={readingAloud || savingScript || speakersLoading}
-                      aria-busy={readingAloud}
+                {/* Voice selector + Read card aloud */}
+                <div className="stack-4 pb-call-rule-top">
+                  <div className="stack-2">
+                    <label htmlFor={speakerSelectId} className="type-label-large">
+                      {langName} voice
+                      {speakersLoading ? " (loading…)" : ""}
+                    </label>
+                    <select
+                      id={speakerSelectId}
+                      className="m3-input pb-call-input"
+                      value={selectedSpeaker}
+                      onChange={(e) => setSelectedSpeaker(e.target.value)}
+                      disabled={
+                        readingAloud ||
+                        speakersLoading ||
+                        speakerChoices.length === 0
+                      }
                     >
-                      {readingAloud ? (
-                        <>
-                          <Loader2 size={20} strokeWidth={2} className="spinner" aria-hidden="true" />
-                          <span>Preparing audio…</span>
-                        </>
-                      ) : (
-                        <>
-                          <Volume2 size={20} strokeWidth={2} aria-hidden="true" />
-                          <span>Read card aloud</span>
-                        </>
-                      )}
-                    </button>
-
-                    {telHref ? (
-                      <a
-                        href={telHref}
-                        className="pb-btn pb-btn-white pb-btn-shadow"
-                        aria-label={`Dial ${profile.display_name} using your device dialer`}
-                      >
-                        <PhoneCall size={18} strokeWidth={2.25} aria-hidden="true" />
-                        <span>Call {profile.display_name}</span>
-                      </a>
+                      {speakerChoices.map((choice) => (
+                        <option key={choice.id} value={choice.id}>
+                          {choice.label}
+                        </option>
+                      ))}
+                    </select>
+                    {isFallbackSpeaker ? (
+                      <div className="pb-call-warning" role="note">
+                        <AlertTriangle
+                          size={18}
+                          strokeWidth={2}
+                          aria-hidden="true"
+                          style={{ flexShrink: 0 }}
+                        />
+                        <span>
+                          Using a fallback voice persona because native {langName}{" "}
+                          voices are not listed in this catalog yet.
+                        </span>
+                      </div>
                     ) : null}
                   </div>
 
-                  {!audioUrl ? (
-                    <span
-                      className="mono-data pb-call-model-tag"
-                      style={{ fontSize: "0.875rem" }}
-                    >
-                      {ttsModelLabel}
-                    </span>
-                  ) : null}
-                </div>
-              </div>
+                  <div
+                    className="row-between"
+                    style={{ flexWrap: "wrap", gap: "var(--space-4)" }}
+                  >
+                    <div className="row-wrap" style={{ gap: "var(--space-2)" }}>
+                      <button
+                        type="button"
+                        className="pb-btn pb-btn-marigold pb-btn-shadow"
+                        onClick={handleReadAloud}
+                        disabled={readingAloud || savingScript || speakersLoading}
+                        aria-busy={readingAloud}
+                      >
+                        {readingAloud ? (
+                          <>
+                            <Loader2
+                              size={20}
+                              strokeWidth={2}
+                              className="spinner"
+                              aria-hidden="true"
+                            />
+                            <span>Preparing audio…</span>
+                          </>
+                        ) : (
+                          <>
+                            <Volume2 size={20} strokeWidth={2} aria-hidden="true" />
+                            <span>Read card aloud</span>
+                          </>
+                        )}
+                      </button>
 
-              {audioUrl ? (
-                <div className="pb-call-rule-top">
-                  <AudioBar
-                    src={audioUrl}
-                    modelLabel={audioMeta.modelLabel}
-                    speakerLabel={audioMeta.speakerLabel}
-                    languageName={langName}
-                    cacheHit={audioMeta.cacheHit}
-                    estimatedInr={audioMeta.estimatedInr}
-                    latencyMs={audioMeta.latencyMs}
-                    autoPlaySignal={audioMeta.playSignal}
-                  />
+                      {telHref ? (
+                        <a
+                          href={telHref}
+                          className="pb-btn pb-btn-white pb-btn-shadow"
+                          aria-label={`Dial ${profile.display_name} using your device dialer`}
+                        >
+                          <PhoneCall
+                            size={18}
+                            strokeWidth={2.25}
+                            aria-hidden="true"
+                          />
+                          <span>Call {profile.display_name}</span>
+                        </a>
+                      ) : null}
+                    </div>
+
+                    {!audioUrl ? (
+                      <span
+                        className="mono-data pb-call-model-tag"
+                        style={{ fontSize: "0.875rem" }}
+                      >
+                        {ttsModelLabel}
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
-              ) : null}
-            </div>
-          )}
-        </aside>
+
+                {audioUrl ? (
+                  <div className="pb-call-rule-top">
+                    <AudioBar
+                      src={audioUrl}
+                      modelLabel={audioMeta.modelLabel}
+                      speakerLabel={audioMeta.speakerLabel}
+                      languageName={langName}
+                      cacheHit={audioMeta.cacheHit}
+                      estimatedInr={audioMeta.estimatedInr}
+                      latencyMs={audioMeta.latencyMs}
+                      autoPlaySignal={audioMeta.playSignal}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </aside>
+        </div>
       </div>
 
       {/* BAND 2: Full-width Post-Call Debrief Block with Green Header Strip */}
-      <section id="section-debrief" aria-labelledby="debrief-heading" className="pb-debrief-block">
+      <section
+        id="section-debrief"
+        aria-labelledby="debrief-heading"
+        className="pb-debrief-block"
+      >
         <div className="pb-debrief-header">
           <h2
             id="debrief-heading"
@@ -1855,7 +2452,8 @@ export function HomeView({
             Post-call debrief
           </h2>
           <p className="m0" style={{ fontSize: "0.875rem", lineHeight: 1.45 }}>
-            After you call, record or type what came up to resolve items and queue next follow-ups.
+            After you call, record or type what came up to resolve items and queue next
+            follow-ups.
           </p>
         </div>
 
@@ -1904,7 +2502,10 @@ export function HomeView({
 
               <div aria-live="polite">
                 {debriefNotice ? (
-                  <Banner tone={debriefNotice.tone} onDismiss={() => setDebriefNotice(null)}>
+                  <Banner
+                    tone={debriefNotice.tone}
+                    onDismiss={() => setDebriefNotice(null)}
+                  >
                     {debriefNotice.text}
                   </Banner>
                 ) : null}
@@ -1944,7 +2545,10 @@ export function HomeView({
                             {entry.summary_local}
                           </p>
                         ) : null}
-                        <p className="tabular-nums m0 muted" style={{ fontSize: "0.875rem" }}>
+                        <p
+                          className="tabular-nums m0 muted"
+                          style={{ fontSize: "0.875rem" }}
+                        >
                           Resolved {entry.resolved_item_ids.length}, added{" "}
                           {entry.created_item_ids.length}
                         </p>
@@ -1977,15 +2581,29 @@ export function HomeView({
         </div>
       ) : null}
 
-      {showMobileRecordFab ? (
-        <button
-          type="button"
-          className="mobile-record-fab"
-          aria-label="Jump to record voice note"
-          onClick={handleJumpToRecord}
+      {/* Mobile Sticky Thumb-Zone Mic Dock (<640px) */}
+      {showMobileRecordDock ? (
+        <div
+          className="mobile-record-dock"
+          role="region"
+          aria-label="Hold to talk"
         >
-          <Mic size={24} strokeWidth={2.25} aria-hidden="true" />
-        </button>
+          <button
+            type="button"
+            className="pb-record-hero"
+            aria-label="Hold to talk"
+            onClick={handleJumpToRecord}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+            }}
+          >
+            <Mic size={28} strokeWidth={2.25} aria-hidden="true" />
+          </button>
+          <span className="type-label-large">Hold to talk</span>
+        </div>
       ) : null}
     </div>
   );

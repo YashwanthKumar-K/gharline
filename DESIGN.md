@@ -2,7 +2,7 @@
 
 > **Visual Direction:** *Indian Phone Booth & Hand-Painted Shop Signs (Refined Single-Header Edition)* — STD/PCO cobalt header and call card, marigold person banner and active tab, rani-pink record button ONLY, vermilion urgent stamps, green saved/done confirmations, and crisp flat surfaces inside `2px` borders. Built on Google Material Design 3 structure + Apple HIG usability/accessibility (`44×44px`+ hit targets, `200%` text scaling, contrast floors, visible focus rings, reduced motion, VoiceOver/ARIA labeling).
 > **Typography:** `Anek` variable font family (Latin + 9 Indic scripts covering all 11 GharLine Indian languages) with condensed heavy painted-sign names (`56px` desktop / `40px` mobile, `wdth 75`, `wght 800`), `16px` body/inputs, and **`14px` absolute floor** (nothing smaller). `JetBrains Mono` strictly for ₹ spend, timers, and model IDs.
-> **Theme Polarity:** Follows system preference by default, with a 1-click **Light / Dark theme toggle** persisted in `localStorage` (pre-paint `<head>` script prevents reload flash).
+> **Theme Polarity:** **Light Mode is the default** (`data-theme="light"`, flat loud Indian Phone Booth style). A 1-click **Light / Dark theme toggle** persisted in `localStorage` switches to the **Pure OLED Black + Frosted Glass Dark Mode** exception below (pre-paint `<head>` script prevents reload flash).
 
 ---
 
@@ -10,8 +10,8 @@
 
 Loud, honest, flat painted colour blocks inspired by Indian STD/PCO booths and hand-painted street shop boards — tightened into a calm, spacious single-header Call desk where the typing box and the top of Open items sit immediately above the fold at `1920×900`.
 
-**Non-negotiable visual constraints:**
-- **Flat solid colour only** — zero gradients, zero glassmorphism, zero frosted blur overlays.
+**Non-negotiable visual constraints (Light Mode default; see Dark Mode OLED Glass exception in Section 2):**
+- **Light Mode: flat solid colour only** — zero gradients, zero glassmorphism, zero frosted blur overlays. *(Exception: Dark Mode intentionally uses pure OLED black `#000000` with subtle frosted glass surfaces, documented in Section 2.)*
 - **No sidebar, no second title bar** — a single `72px` Cobalt header drives all navigation.
 - **Rani Pink (`#C4116A`) is reserved for the record button ONLY** (never scattered across badges, borders, or secondary CTAs).
 - **`2px` solid borders** (`#1A1433` in Light; `#3A3266` card borders in Dark, with higher-contrast Chalk/tint boundaries on interactive controls — see Section 4).
@@ -49,30 +49,34 @@ Page `#FFFFFF`, surfaces `#FFFFFF`, text & borders `#1A1433`. Every pair verifie
 | `--color-surface` | `#FFFFFF` | Page & card surface | `17.62:1` w/ Ink | Main page ground, Capture block, Open items, Debrief inputs |
 | `--color-focus-ring` | `#1F3FD1` | On `#FFFFFF` (`#FFB000` on Cobalt) | `7.81:1` / `4.26:1` (UI ≥3:1) | `3px` solid `:focus-visible` outline (`offset: 2px`) |
 
-### Dark Theme (`data-theme="dark"` or `auto` + OS dark)
+### Dark Theme — Pure OLED Black + Frosted Glass Exception (`data-theme="dark"` or `auto` + OS dark)
 
-Page `#120E24`, surfaces `#1C1636`, text `#F4F1FF`, card borders `#3A3266`. Keeps the same loud shop-sign blocks (Cobalt `#1F3FD1`, Marigold `#FFB000`, Rani `#C4116A`, Vermilion `#C92A10`, Green `#0B7A55`) on deep ink with zero muddy washes.
+> **Documented Exception to the Flat-Only Rule:** While **Light Mode (default)** remains strictly flat Indian Phone Booth blocks (`#FFFFFF` / `#1A1433`, zero blur, hard button offset shadows), **Dark Mode** intentionally transitions to **pure OLED black (`#000000`)** with **translucent frosted Glass UI surfaces** so pixels stay truly off on OLED panels while layering content calmly above the subtle corner kolam motif. Hard chalk offset shadows are replaced in Dark Mode by crisp hairline glass borders (`rgba(255, 255, 255, 0.16)`) and subtle `inset 0 1px 0 rgba(255, 255, 255, 0.12)` top highlights. All colour-role rules remain strictly intact: **Rani Pink (`#C4116A`) on the Record button ONLY**, **Marigold (`#FFB000` w/ `#000000` ink)** for active tab/banner/CTA, **Green (`#0B7A55`)** & **Vermilion (`#C92A10`)** high-contrast semantic states, and zero decorative gradients or emoji.
 
-| Token | Hex | Paired FG / BG | Ratio (Grade) | Role |
+| Token | Value | Paired FG / BG | Ratio (Grade) | Role |
 |---|---|---|---|---|
-| `--color-surface` | `#120E24` | `#F4F1FF` on `#120E24` | `16.94:1` (AAA) | Deep ink page canvas |
-| `--color-surface-elevated` | `#1C1636` | `#F4F1FF` on `#1C1636` | `15.50:1` (AAA) | Cards, Capture block, Open items, Debrief well, inputs |
-| `--color-on-surface-muted` | `#CCC6E5` | On `#120E24` / `#1C1636` | `11.47:1` / `10.49:1` (AAA) | Helper copy, timestamps, quiet labels |
-| `--color-placeholder` | `#A199C2` | On `#1C1636` | `6.45:1` (AA) | Input/textarea placeholders |
-| `--color-border` (cards) | `#3A3266` | On `#120E24` / `#1C1636` / `#1F3FD1` | `1.64:1` / `1.50:1` / `1.47:1` (Decorative*) | `2px` card & divider borders (surface shift carries separation) |
-| `--color-border-control` | `#6B5FA8`–`#F0ECFF` | `#6B5FA8` on `#1C1636` / `#F0ECFF` on `#1C1636` | `3.14:1` (UI AA) / `14.91:1` (AAA) | Required `>=3:1` input boundaries & hard button offset shadows |
-| `--color-cobalt` | `#1F3FD1` | `#FFFFFF` on `#1F3FD1` | `7.81:1` (AAA) | Single `72px` header & sticky Call card |
-| `--color-marigold` | `#FFB000` | `#120E24` / `#1A1433` on `#FFB000` | `10.29:1` / `9.62:1` (AAA) | Default person banner & active nav tab |
-| `--color-rani` (fill) | `#C4116A` | `#FFFFFF` on `#C4116A` | `5.78:1` (AA) | `88px` Record button ONLY |
+| `--color-surface` | `#000000` | `#FFFFFF` on `#000000` | `21.00:1` (AAA) | Pure OLED black page ground (`theme-color: #000000`) |
+| `--color-surface-elevated` | `rgba(255, 255, 255, 0.06)` | `#FFFFFF` on glass (`#0F0F0F` over `#000000`) | `19.17:1` (AAA) | Frosted glass cards & inputs (`blur(20px) saturate(150%)`) |
+| `--color-surface-subtle` | `rgba(255, 255, 255, 0.09)` | `#FFFFFF` on glass (`#171717` over `#000000`) | `17.93:1` (AAA) | Secondary glass surfaces, hovered rows, active wells |
+| `--color-on-surface-muted` | `#D1D1D6` | On `#000000` / glass `0.06` / glass `0.09` | `13.80:1` / `12.60:1` / `11.78:1` (AAA) | Helper copy, timestamps, quiet labels |
+| `--color-placeholder` | `#A1A1AA` | On glass `0.06` / glass `0.09` | `7.48:1` / `7.00:1` (AAA) | Input/textarea placeholders |
+| `--color-border` (glass) | `rgba(255, 255, 255, 0.16)` | Hairline glass edge + `inset 0 1px 0 rgba(255,255,255,0.12)` | Decorative* | Card, header, bottom-nav & divider rims |
+| `--color-border-strong` (controls) | `rgba(255, 255, 255, 0.38)` | On `#000000` / glass `0.06` / glass `0.09` | `3.39:1` / `3.54:1` / `3.57:1` (UI AA) | Required `>=3:1` interactive input & button borders |
+| `--color-btn-disabled-*` | `#1C1C1E` / `#A3A3AD` / `#666666` | Text on `#1C1C1E` / border on `#000000` | `6.81:1` (AA) / `3.66:1` (UI AA) | Flat high-contrast disabled button state |
+| `--color-shell` (sticky header/nav) | `rgba(12, 24, 79, 0.78)` | `#FFFFFF` over `#000000` / over `#FFB000` | `17.88:1` / `11.17:1` (AAA) | Matches `rgba(31,63,209,0.38)` over `#000000`; preserves `>=11:1` contrast even when Marigold scrolls beneath |
+| `--color-call-card` | `rgba(31, 63, 209, 0.32)` | `#FFFFFF` over `#000000` | `17.59:1` (AAA) | Translucent cobalt glass Call card & Docs audio well (`#E0E6FF` muted `14.18:1`) |
+| `--color-audio-bg` | `rgba(0, 0, 0, 0.42)` | `#FFFFFF` over Call card | `19.27:1` (AAA) | Recessed AudioBar glass inside Call card |
+| `--color-marigold` | `#FFB000` | `#000000` on `#FFB000` | `11.46:1` (AAA) | Default person banner, active nav tab, Before-you-call header & Call CTA |
+| `--color-rani` (fill) | `#C4116A` | `#FFFFFF` on `#C4116A` | `5.78:1` (AA) | `88px` Record button / mobile Record dock ONLY |
 | `--color-vermilion` (fill) | `#C92A10` | `#FFFFFF` on `#C92A10` | `5.49:1` (AA) | Urgent / Open header & error banners |
 | `--color-green` (fill) | `#0B7A55` | `#FFFFFF` on `#0B7A55` | `5.34:1` (AA) | Saved / Done header & save buttons |
-| `--color-link-text` | `#94A8FF` | On `#1C1636` | `7.64:1` (AAA) | Inline Cobalt text/links on dark surface |
-| `--color-rani-text` | `#FF75B6` | On `#1C1636` | `6.96:1` (AA) | Live waveform bar colour on dark surface (recording only) |
-| `--color-urgent-text` | `#FF826B` | On `#1C1636` | `7.11:1` (AAA) | Inline urgent/error text on dark surface |
-| `--color-saved-text` | `#3CE0A5` | On `#1C1636` | `10.18:1` (AAA) | Inline saved/done text on dark surface |
-| `--color-focus-ring` | `#FFB000` | On `#120E24` / `#1C1636` / `#1F3FD1` | `10.29:1` / `9.42:1` / `4.26:1` (UI ≥3:1) | `3px` solid `:focus-visible` outline (`offset: 2px`) |
+| `--color-link-text` | `#8EA6FF` | On `#000000` / glass `0.09` | `9.05:1` / `7.72:1` (AAA) | Inline Cobalt links & accents on OLED black |
+| `--color-urgent-text` | `#FF826B` | On glass `0.09` | `7.39:1` (AAA) | Inline urgent/error text & due avatar ring (`8.66:1` on `#000000`) |
+| `--color-saved-text` | `#3CE0A5` | On glass `0.09` | `10.58:1` (AAA) | Inline saved/done text & fresh avatar ring (`12.40:1` on `#000000`) |
+| `--color-ring-warm` | `#FFB000` | On `#000000` (`#A86F00` in Light = `4.25:1`) | `11.46:1` (AAA) | 3–4 day warm avatar ring stroke |
+| `--color-focus-ring` | `#FFB000` | On `#000000` / glass `0.09` / cobalt `0.34` | `11.46:1` / `9.79:1` / `9.45:1` (UI AA+) | `3px` solid `:focus-visible` outline (`offset: 2px`) |
 
-*\*Dark border note:* `#3A3266` is below WCAG 1.4.11's `3:1` threshold against `#120E24` (`1.64:1`), `#1C1636` (`1.50:1`), and `#1F3FD1` (`1.47:1`). Keep `#3A3266` for structural card frames where the `#1C1636` / `#120E24` / `#1F3FD1` fill contrast already separates blocks, and use `#6B5FA8` (`3.14:1`) or Chalk `#F0ECFF` (`14.91:1`–`16.29:1`) for required interactive input outlines and hard button offset shadows.
+*\*Dark glass border note:* `rgba(255, 255, 255, 0.16)` (`1.56:1` on glass `0.06`) is reserved strictly for structural card edges and dividers paired with the inner top highlight and translucent surface shift; all interactive inputs, focus rings, and buttons use `rgba(255, 255, 255, 0.38)` (`3.39:1`–`3.57:1`) or `#666666+` (`3.66:1` on `#000000`) to meet WCAG 1.4.11 (`>=3:1`). For `.swipe-item-card`, an opaque-tinted dark backing (`rgba(15, 15, 17, 0.96)`) prevents the green/marigold swipe actions underneath from bleeding through at rest.
 
 ---
 
@@ -270,8 +274,8 @@ One original **8-fold symmetrical (`D8`) layered inline SVG** motif (**zero down
 - [ ] **Above-the-fold check (`1920×900`):** Capture typing box AND top of Open items visible without scrolling.
 - [ ] **60%/40% split & sticky Cobalt Call card:** Telugu `22px` semibold `line-height: 1.6`, English `15px`, horizontal rules (no nested boxes), `rows={7}` script box cleanly readable.
 - [ ] **Sizes & spacing:** `24px` card headings, `16px` body/inputs, **`14px` absolute floor** (zero smaller text), `48px` buttons & inputs, `8px` spacing rhythm (`24px` inside & between cards), `1400px` centered max-width.
-- [ ] **Exact Light & Dark tokens:** Light `#FFFFFF` / `#1A1433`; Dark `#120E24` / `#1C1636` / `#F4F1FF` / `#3A3266` (control edges/shadows `>=3:1`!).
-- [ ] **Shapes & motion:** `2px` borders, `6px` corners (`9999px` only Record button + avatars), hard offset shadows on buttons ONLY, zero gradients/soft shadows/glass/emoji, real mic-reactive waveform + 8-fold layered muggu/kolam (`1.6×` banner white `55%` w/ marigold+pink dots, `8%` single-colour corners, `12px` header border, `~3s` layered draw w/ leading point, live-mic lotus petal fills, `1.5s` switch redraw, mobile banner-only, reduced-motion static).
+- [ ] **Exact Light & Dark tokens:** Light `#FFFFFF` / `#1A1433` (flat Indian Phone Booth default); Dark `#000000` pure OLED black + frosted Glass UI (`rgba(255,255,255,0.06)`–`0.09`, `blur(20px) saturate(150%)`, cobalt glass header `rgba(12,24,79,0.78)` & Call card `rgba(31,63,209,0.32)`, hairline `0.16` borders, inner top highlight `0.12`, interactive control edges `rgba(255,255,255,0.38)` / `#666666+` `>=3:1`, `#FFFFFF` / `#D1D1D6` text, `theme-color: #000000`).
+- [ ] **Shapes & motion:** Light Mode uses `2px` borders, `6px` corners (`9999px` only Record button + avatars), hard offset shadows on buttons ONLY, zero gradients/soft shadows/glass/emoji. Dark Mode replaces hard button shadows with frosted glass + subtle inner top highlight. Both preserve real mic-reactive waveform + 8-fold layered muggu/kolam (`1.6×` banner white `55%` w/ marigold+pink dots, `8%`–`12%` single-colour corners, `12px` header border, `~3s` layered draw w/ leading point, live-mic lotus petal fills, `1.5s` switch redraw, mobile banner-only, reduced-motion static).
 - [ ] **Anek variable fonts:** `Anek Bangla` and `Anek Odia` (never Bengali/Oriya), zero Indic clipping.
 - [ ] **Phase 2 respected:** `ProfilesView.tsx` untouched until explicit user OK.
 - [ ] **Verification gate:** `tsc --noEmit && vite build` clean, `leak_scan.py` clean, real browser screenshots verified in Light & Dark at `1920×900`, `1440×900`, and `390×844` (+ `320px` overflow check).

@@ -11,6 +11,8 @@ interface VoiceRecorderProps {
   disabled?: boolean;
   maxSeconds?: number;
   variant?: "hero" | "compact";
+  /** Enable press-and-hold (>=350ms release submits) plus quick tap-to-toggle (<350ms). */
+  holdToTalk?: boolean;
   onAudioReady: (blob: Blob, filename: string) => void;
   onRecordingChange?: (recording: boolean) => void;
   onMicLevel?: (level: number) => void;
@@ -20,6 +22,7 @@ const BAR_COUNT = 28;
 const FFT_SIZE = 256;
 const SMOOTHING = 0.75;
 const REDUCED_MOTION_INTERVAL_MS = 250;
+const HOLD_THRESHOLD_MS = 350;
 
 type AudioContextConstructor = typeof AudioContext;
 
@@ -86,6 +89,7 @@ export function VoiceRecorder({
   disabled = false,
   maxSeconds = 30,
   variant = "hero",
+  holdToTalk = false,
   onAudioReady,
   onRecordingChange,
   onMicLevel,
@@ -112,11 +116,27 @@ export function VoiceRecorder({
   const meterRef = useRef<HTMLDivElement | null>(null);
   const meterFillRef = useRef<HTMLDivElement | null>(null);
   const mountedRef = useRef(true);
+  const isRecordingRef = useRef(false);
+  const startingRef = useRef(false);
+  const activePointerIdRef = useRef<number | null>(null);
+  const pressStartMsRef = useRef(0);
+  const pointerHandledRef = useRef(false);
+  const lastPointerUpMsRef = useRef(-1000);
+  const windowPointerCleanupRef = useRef<(() => void) | null>(null);
+  const stopRecordingRef = useRef<(hitCap?: boolean) => void>(() => {});
   const onRecordingChangeRef = useRef(onRecordingChange);
   onRecordingChangeRef.current = onRecordingChange;
   const onMicLevelRef = useRef(onMicLevel);
   onMicLevelRef.current = onMicLevel;
   const lastReportedRecordingRef = useRef(false);
+
+  const detachWindowPointerListeners = useCallback(() => {
+    if (windowPointerCleanupRef.current) {
+      windowPointerCleanupRef.current();
+      windowPointerCleanupRef.current = null;
+    }
+    activePointerIdRef.current = null;
+  }, []);
 
   const reportRecording = useCallback((next: boolean) => {
     if (lastReportedRecordingRef.current === next) return;
@@ -181,6 +201,9 @@ export function VoiceRecorder({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      detachWindowPointerListeners();
+      isRecordingRef.current = false;
+      startingRef.current = false;
       if (
         mediaRecorderRef.current &&
         mediaRecorderRef.current.state !== "inactive"
@@ -192,7 +215,7 @@ export function VoiceRecorder({
       cleanupStream();
       reportRecording(false);
     };
-  }, [cleanupStream, reportRecording]);
+  }, [cleanupStream, detachWindowPointerListeners, reportRecording]);
 
   // Live microphone-reactive flat bar waveform (or 4 Hz RMS meter for reduced motion).
   useEffect(() => {
@@ -343,6 +366,8 @@ export function VoiceRecorder({
   const stopRecording = useCallback(
     (hitCap = false) => {
       if (hitCap) setAutoStopped(true);
+      isRecordingRef.current = false;
+      startingRef.current = false;
       if (
         mediaRecorderRef.current &&
         mediaRecorderRef.current.state !== "inactive"
@@ -356,8 +381,11 @@ export function VoiceRecorder({
     },
     [cleanupStream, reportRecording]
   );
+  stopRecordingRef.current = stopRecording;
 
   const startRecording = async () => {
+    if (startingRef.current || isRecordingRef.current) return;
+    startingRef.current = true;
     setError(null);
     setAutoStopped(false);
 
@@ -367,6 +395,7 @@ export function VoiceRecorder({
       !navigator.mediaDevices.getUserMedia ||
       typeof MediaRecorder === "undefined"
     ) {
+      startingRef.current = false;
       setError(
         "Voice recording is unavailable in this browser. Use Upload audio instead."
       );
@@ -376,6 +405,7 @@ export function VoiceRecorder({
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!mountedRef.current) {
+        startingRef.current = false;
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
@@ -458,6 +488,8 @@ export function VoiceRecorder({
 
       mediaRecorderRef.current = recorder;
       recorder.start();
+      startingRef.current = false;
+      isRecordingRef.current = true;
       setHasAnalyser(analyserReady);
       setRecording(true);
       reportRecording(true);
@@ -474,6 +506,8 @@ export function VoiceRecorder({
         }
       }, 1000);
     } catch (err) {
+      startingRef.current = false;
+      isRecordingRef.current = false;
       cleanupStream();
       setHasAnalyser(false);
       setRecording(false);
@@ -510,6 +544,82 @@ export function VoiceRecorder({
 
   const isDisabled = disabled || busy;
   const isHero = variant === "hero";
+
+  const handleRecordPointerDown = (
+    event: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    if (!holdToTalk || isDisabled || isRecordingRef.current || startingRef.current) {
+      return;
+    }
+    if (event.pointerType === "mouse" && event.button !== 0) {
+      return;
+    }
+
+    detachWindowPointerListeners();
+    pointerHandledRef.current = true;
+    activePointerIdRef.current = event.pointerId;
+    pressStartMsRef.current = performance.now();
+
+    const onWindowPointerUp = (upEvent: PointerEvent) => {
+      if (activePointerIdRef.current !== upEvent.pointerId) return;
+      const heldMs = performance.now() - pressStartMsRef.current;
+      detachWindowPointerListeners();
+      pointerHandledRef.current = false;
+      lastPointerUpMsRef.current = performance.now();
+      // Hold >= 350ms stops & submits immediately; quick tap (<350ms) stays recording.
+      if (heldMs >= HOLD_THRESHOLD_MS && isRecordingRef.current) {
+        stopRecordingRef.current(false);
+      }
+    };
+
+    const onWindowPointerCancel = (cancelEvent: PointerEvent) => {
+      if (activePointerIdRef.current !== cancelEvent.pointerId) return;
+      detachWindowPointerListeners();
+      pointerHandledRef.current = false;
+      lastPointerUpMsRef.current = performance.now();
+    };
+
+    window.addEventListener("pointerup", onWindowPointerUp);
+    window.addEventListener("pointercancel", onWindowPointerCancel);
+    windowPointerCleanupRef.current = () => {
+      window.removeEventListener("pointerup", onWindowPointerUp);
+      window.removeEventListener("pointercancel", onWindowPointerCancel);
+    };
+
+    void startRecording();
+  };
+
+  const handleRecordClick = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (
+      holdToTalk &&
+      event.detail > 0 &&
+      (pointerHandledRef.current ||
+        performance.now() - lastPointerUpMsRef.current < 400)
+    ) {
+      pointerHandledRef.current = false;
+      return;
+    }
+    pointerHandledRef.current = false;
+    void startRecording();
+  };
+
+  const handleRecordContextMenu = (
+    event: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    if (holdToTalk) {
+      event.preventDefault();
+    }
+  };
+
+  const holdButtonStyle: React.CSSProperties | undefined = holdToTalk
+    ? {
+        touchAction: "none",
+        userSelect: "none",
+        WebkitUserSelect: "none",
+        WebkitTouchCallout: "none",
+      }
+    : undefined;
+
   const helperCopy = (
     <p
       className="m0 muted"
@@ -551,7 +661,9 @@ export function VoiceRecorder({
             }}
           >
             <span className="sr-only" role="status" aria-live="polite">
-              Recording in progress. Maximum {maxSeconds} seconds.
+              {holdToTalk
+                ? `Recording in progress. Release to send or tap Stop. Maximum ${maxSeconds} seconds.`
+                : `Recording in progress. Maximum ${maxSeconds} seconds.`}
             </span>
 
             {hasAnalyser ? (
@@ -618,7 +730,9 @@ export function VoiceRecorder({
             <button
               type="button"
               className="pb-record-hero"
-              onClick={startRecording}
+              onPointerDown={holdToTalk ? handleRecordPointerDown : undefined}
+              onClick={handleRecordClick}
+              onContextMenu={holdToTalk ? handleRecordContextMenu : undefined}
               disabled={isDisabled}
               aria-label={busy ? busyLabel : idleLabel}
               aria-busy={busy}
@@ -627,6 +741,7 @@ export function VoiceRecorder({
                 alignItems: "center",
                 justifyContent: "center",
                 flexShrink: 0,
+                ...holdButtonStyle,
               }}
             >
               {busy ? (
@@ -662,9 +777,13 @@ export function VoiceRecorder({
           <button
             type="button"
             className="pb-btn pb-btn-rani pb-btn-shadow"
-            onClick={startRecording}
+            onPointerDown={holdToTalk ? handleRecordPointerDown : undefined}
+            onClick={handleRecordClick}
+            onContextMenu={holdToTalk ? handleRecordContextMenu : undefined}
             disabled={isDisabled}
+            aria-label={busy ? busyLabel : idleLabel}
             aria-busy={busy}
+            style={holdButtonStyle}
           >
             {busy ? (
               <>

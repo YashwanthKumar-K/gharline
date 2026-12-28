@@ -6,6 +6,8 @@ export interface KolamMotifProps {
   drawKey?: string | number;
   className?: string;
   micLevelRef?: React.RefObject<number>;
+  /** Optional 0..1 progress bloom level (e.g. calls completed / weekly target). */
+  progressLevel?: number;
 }
 
 type DotColorKey = "marigold" | "pink";
@@ -188,8 +190,24 @@ export function KolamMotif({
   drawKey,
   className,
   micLevelRef,
+  progressLevel,
 }: KolamMotifProps) {
   const isBanner = variant === "banner";
+  const isProgressMode = progressLevel !== undefined;
+  const clampedProgress = isProgressMode
+    ? Number.isFinite(progressLevel)
+      ? Math.max(0, Math.min(1, progressLevel))
+      : 0
+    : undefined;
+  const revealedSectorCount =
+    clampedProgress !== undefined
+      ? clampedProgress <= 0
+        ? 0
+        : Math.min(
+            PETAL_PATHS.length,
+            Math.round(clampedProgress * PETAL_PATHS.length)
+          )
+      : PETAL_PATHS.length;
   const [stopPhase, setStopPhase] = useState<"idle" | "finishing" | "done">(
     "idle"
   );
@@ -300,6 +318,7 @@ export function KolamMotif({
     }
 
     if (
+      isProgressMode ||
       (effectiveMode !== "load" && effectiveMode !== "switch") ||
       prefersReducedMotionNow()
     ) {
@@ -366,7 +385,7 @@ export function KolamMotif({
       }
       hideLeadDots();
     };
-  }, [drawKey, effectiveMode, hideLeadDots]);
+  }, [drawKey, effectiveMode, hideLeadDots, isProgressMode]);
 
   // Live microphone-reactive fill across all 8 lotus petals while recording (smooth decay on stop).
   useEffect(() => {
@@ -442,6 +461,144 @@ export function KolamMotif({
   const petalOffset = SIKKU_PATHS.length;
   const curlOffset = petalOffset + PETAL_PATHS.length;
   const haloIndex = curlOffset + CURL_PATHS.length;
+
+  if (clampedProgress !== undefined) {
+    const hasProgressArc = clampedProgress > 0;
+    const isFullBloom = clampedProgress >= 0.999;
+    const arcDash = isFullBloom ? undefined : `${clampedProgress.toFixed(4)} 1`;
+    const basePetalFillOpacity =
+      effectiveMode === "recording" ? 0 : isBanner ? 0.22 : 0.14;
+    const progressModeAttr =
+      effectiveMode === "recording" ? "recording" : "progress";
+
+    return (
+      <svg
+        viewBox="0 0 320 320"
+        className={className}
+        data-kolam-variant={isBanner ? "banner" : "corner"}
+        data-kolam-mode={progressModeAttr}
+        data-kolam-progress={clampedProgress.toFixed(2)}
+        data-kolam-petals={revealedSectorCount}
+        aria-hidden="true"
+        focusable="false"
+        style={{ pointerEvents: "none" }}
+      >
+        <g>
+          {/* Proportional lotus petals (0..8) — omit .kolam-line/.kolam-petal so reduced-motion keeps bloom static */}
+          {PETAL_PATHS.slice(0, revealedSectorCount).map((d, idx) => (
+            <path
+              key={`progress-petal-${idx}`}
+              ref={(el) => {
+                petalRefs.current[idx] = el;
+              }}
+              className="kolam-progress-petal"
+              data-layer="petal"
+              d={d}
+              fill={petalFill}
+              fillOpacity={basePetalFillOpacity}
+              stroke={lineStroke}
+              strokeWidth={isBanner ? 1.8 : 1.6}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ))}
+
+          {/* Proportional sikku loops & double ring segments (0° clockwise) */}
+          {hasProgressArc
+            ? SIKKU_PATHS.map((d, idx) => (
+                <path
+                  key={`progress-sikku-${idx}`}
+                  className="kolam-progress-line"
+                  data-layer="sikku"
+                  pathLength={1}
+                  d={d}
+                  fill="none"
+                  stroke={lineStroke}
+                  strokeWidth={isBanner ? 1.8 : 1.6}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeDasharray={arcDash}
+                  strokeDashoffset={arcDash ? 0 : undefined}
+                />
+              ))
+            : null}
+
+          {/* Proportional outer bay curls */}
+          {CURL_PATHS.slice(0, revealedSectorCount).map((d, idx) => (
+            <path
+              key={`progress-curl-${idx}`}
+              className="kolam-progress-line"
+              data-layer="curl"
+              d={d}
+              fill="none"
+              stroke={lineStroke}
+              strokeWidth={isBanner ? 1.5 : 1.35}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ))}
+
+          {/* Proportional scalloped crest halo */}
+          {hasProgressArc ? (
+            <path
+              className="kolam-progress-line"
+              data-layer="halo"
+              pathLength={1}
+              d={HALO_PATH}
+              fill="none"
+              stroke={lineStroke}
+              strokeWidth={isBanner ? 1.5 : 1.35}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeDasharray={arcDash}
+              strokeDashoffset={arcDash ? 0 : undefined}
+            />
+          ) : null}
+
+          {/* Center pulli dots always visible; outer ring 2 & 3 dots reveal per sector */}
+          {DOTS.map(([cx, cy, ring, colorKey, r], idx) => {
+            if (ring >= 2 && (idx - 1) % 8 >= revealedSectorCount) {
+              return null;
+            }
+            const dotOpacity =
+              ring === 1 && clampedProgress === 0 ? 0.72 : 1;
+
+            if (isBanner) {
+              const isMarigold = colorKey === "marigold";
+              return (
+                <circle
+                  key={`progress-dot-${idx}`}
+                  className="kolam-progress-dot"
+                  data-ring={ring}
+                  cx={cx}
+                  cy={cy}
+                  r={r}
+                  fill={isMarigold ? BANNER_MARIGOLD_FILL : BANNER_PINK_FILL}
+                  stroke={isMarigold ? BANNER_MARIGOLD_RING : "none"}
+                  strokeWidth={isMarigold ? 1.15 : 0}
+                  opacity={dotOpacity}
+                />
+              );
+            }
+
+            return (
+              <circle
+                key={`progress-dot-${idx}`}
+                className="kolam-progress-dot"
+                data-ring={ring}
+                cx={cx}
+                cy={cy}
+                r={r}
+                fill="currentColor"
+                stroke="none"
+                opacity={dotOpacity}
+              />
+            );
+          })}
+        </g>
+      </svg>
+    );
+  }
 
   return (
     <svg

@@ -6,9 +6,9 @@ import logging
 import mimetypes
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator
+from typing import AsyncIterator, Awaitable, Callable
 
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -64,6 +64,35 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+_SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "strict-origin-when-cross-origin"),
+    ("Permissions-Policy", "microphone=(self), camera=(self), geolocation=()"),
+)
+_HSTS_VALUE = "max-age=31536000; includeSubDomains"
+
+
+def _is_https_request(request: Request) -> bool:
+    forwarded_proto = request.headers.get("x-forwarded-proto", "")
+    first_proto = forwarded_proto.split(",", 1)[0].strip().lower()
+    if first_proto == "https":
+        return True
+    return request.url.scheme.lower() == "https"
+
+
+@app.middleware("http")
+async def add_security_headers(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    response = await call_next(request)
+    for header_name, header_value in _SECURITY_HEADERS:
+        response.headers.setdefault(header_name, header_value)
+    if _is_https_request(request):
+        response.headers.setdefault("Strict-Transport-Security", _HSTS_VALUE)
+    return response
 
 
 @app.exception_handler(RequestValidationError)
