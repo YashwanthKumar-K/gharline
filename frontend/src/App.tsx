@@ -86,11 +86,11 @@ export function App() {
   const [themePref, setThemePref] = useState<ThemePref>(() => {
     try {
       const saved = localStorage.getItem("gharline-theme");
-      if (saved === "light" || saved === "dark" || saved === "auto") return saved;
+      if (saved === "light" || saved === "dark") return saved;
     } catch {
       // Ignore storage restrictions
     }
-    return "auto";
+    return "light";
   });
   const [effectiveTheme, setEffectiveTheme] = useState<"light" | "dark">(() =>
     resolveTheme(themePref)
