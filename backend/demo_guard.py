@@ -35,11 +35,13 @@ _GUARDED_EXACT_PATHS: frozenset[str] = frozenset(
         "/api/call-recordings/load-sample",
         "/api/documents",
         "/api/documents/load-sample",
+        "/api/profile/comment",
     }
 )
 _GUARDED_REGEX_PATHS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^/api/call-cards/[^/]+/read-aloud$"),
     re.compile(r"^/api/documents/[^/]+/read-aloud$"),
+    re.compile(r"^/api/profiles/[^/]+/nudge$"),
 )
 
 _RATE_LOCK = threading.Lock()

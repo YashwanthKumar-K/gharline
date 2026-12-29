@@ -45,8 +45,8 @@ def test_v5_to_v6_adds_phone_columns_idempotently(tmp_path: Path) -> None:
     finally:
         conn.close()
 
-    assert init_db(db_file) == 6
-    assert init_db(db_file) == 6
+    assert init_db(db_file) == 8
+    assert init_db(db_file) == 8
 
     conn = connect_db(db_file)
     try:

@@ -72,19 +72,19 @@ def test_v4_to_v5_migration_is_idempotent_and_preserves_existing_rows(
     finally:
         conn.close()
 
-    assert init_db(db_file) == 6
-    assert init_db(db_file) == 6
+    assert init_db(db_file) == 8
+    assert init_db(db_file) == 8
 
     conn = connect_db(db_file)
     try:
-        assert get_schema_version(conn) == 6
+        assert get_schema_version(conn) == 8
         versions = [
             row[0]
             for row in conn.execute(
                 "SELECT version FROM schema_migrations ORDER BY version"
             ).fetchall()
         ]
-        assert versions == [1, 2, 3, 4, 5, 6]
+        assert versions == [1, 2, 3, 4, 5, 6, 7, 8]
 
         cols = {row[1] for row in conn.execute("PRAGMA table_info(reminders)").fetchall()}
         assert {

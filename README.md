@@ -10,7 +10,8 @@ GharLine is a multilingual family coordination workspace built on Sarvam APIs to
 2. **Layer 2 (Live):** Multi-person family profiles, memory snippets, optional phone number (`tel:` call link), and 11 major Indian languages
 3. **Layer 3 (Live):** Consented call recording -> speaker-separated transcript (`saaras:v4` Batch diarization) -> reviewable auto-debrief
 4. **Layer 4 (Live):** Bill/notice explainer (`sarvam-vision-v1` Document AI) with SHA-256 caching, plain-language explanation, read-aloud audio, and follow-up creation
-5. **Layer 5 (Live):** Installable web app (PWA) with Web Share Target (`POST /share-target`), honest RFC 5545 `.ics` calendar export, optional open-tab notifications, and a quiet overdue nudge on the Call desk
+5. **Layer 5 (Live):** Installable web app (PWA) with Web Share Target (`POST /share-target`), honest RFC 5545 `.ics` calendar export, and optional open-tab notifications
+6. **Habits & Profile (Live):** Per-profile N-day call goal & streak, free manual **Log call** + **Undo**, separate **Family stories** keepsake CRUD, 7 deterministic code-awarded **Badges**, once-a-day cached **AI nudge**, and a household **Profile** view (`/profile`) with its own cached daily note (schema `v8`)
 
 ## Sarvam Products Used
 
@@ -18,7 +19,7 @@ GharLine is a multilingual family coordination workspace built on Sarvam APIs to
 | --- | --- | --- | --- |
 | 1, 2 | Short Speech-to-Text | `saaras:v4` (`codemix`) | Short voice notes and spoken debriefs |
 | 3 | Batch Diarized STT | `saaras:v4` (`with_diarization=True`) | Speaker-separated transcripts for consented call recordings |
-| 1, 2, 3, 4 | LLM | `sarvam-105b` (`completions_v2`) | Structured JSON extraction, call cards, auto-debriefs, and bill summaries |
+| 1, 2, 3, 4 | LLM | `sarvam-105b` (`completions_v2`) | Structured JSON extraction, call cards, auto-debriefs, bill summaries, daily nudges, and caller profile notes |
 | 1, 2, 4 | Translation | `mayura:v1` (`modern-colloquial`) | Natural everyday phrasing in target Indian languages |
 | 1, 2, 4 | Text-to-Speech | `bulbul:v4-flash` (default) | Disk-cached MP3 read-aloud; optional local gitignored adapter for Sarvam's latest TTS model |
 | 4 | Document AI | `sarvam-vision-v1` (`client.doc_ai.parse`) | `output_format="md"`, `auto_orient=True`, SHA-256 deduplicated |
@@ -72,9 +73,11 @@ Mobile & Call Desk UX additions:
 - **Before you call `[Name]` card:** Highlights up to 3 open items as quick call-ready questions, paired with one-tap `Call [Name]` (`tel:`) when a phone number is saved (schema `v6`) and `Read card aloud`.
 - **Mic-first capture + Bill snap:** Prominent **Hold to talk** button (`>=350ms` hold-and-release or tap toggle) with live mic-reactive waveform, collapsible **Type instead** drawer, and a **Snap bill** camera shortcut that routes straight into Bills.
 - **Swipeable open items:** Swipe right to mark done or left to snooze (`deferred`), with accessible button equivalents for keyboard and mouse.
-- **Kolam weekly progress:** The 8-fold banner motif reveals progressively more petals as real calls/debriefs are logged over the last 7 days (`0/4` to `4/4`).
+- **Per-profile N-day goal & streak:** Each relative has a configurable `call_goal_days` target (default `2`, range `1–30`). Calling within `N` days keeps the streak alive (early calls count, streak increments at most once per `N`-day period), with local-timezone day deduplication across debriefs and free manual **Log call** entries (with **Undo**). Replaces weekly target counts with a 28-day call cadence grid.
+- **Daily AI nudge (once per profile per day):** Auto-fetches on Call desk open via `GET` cache check then `POST /api/profiles/{id}/nudge` (cached in `daily_nudges` across reloads, explicit **Refresh** button). Sends an instruction-only `system` prompt and strictly scoped JSON data in the `user` message (`<= 25` words + one opening question in the relative's language). On error (or rate limit/cap), falls back to a plain fixed reminder without retrying in a loop; `POST` is guarded in `DEMO_MODE`.
+- **Family stories (keepsake CRUD):** Separate `stories` table (`question`, `answer`, `story_date`, `ON DELETE CASCADE` on profile delete) kept completely separate from `memory_snippets`.
+- **Caller Profile view (`/profile`):** Household-wide view reachable from the top-right **Profile** button showing total calls, active/best streak, resolved items, saved stories, clickable family N-day goals, all **7 code-awarded badges** (`First Ring`, `Regular`, `Never Far`, `Promise Kept`, `Story Keeper`, `Full House`, `Comeback` — earned badges persist if a streak later breaks, while undoing a mistaken log recalculates them), and a separate once-a-day cached `sarvam-105b` daily note (`profile_comments`, `<= 25` words, plain factual summary fallback on error).
 - **Light mode default + pure-black glass dark mode:** Light mode (`Indian Phone Booth` flat palette) is the default; toggling Dark switches to pure OLED `#000000` with frosted-glass surfaces (`backdrop-filter: blur(20px) saturate(150%)`).
-- **Quiet overdue nudge:** Appears on the Call desk when a profile has open items and no call logged yet (or `>= 5` days since the last call).
 - **Android PWA Web Share Target:** `manifest.webmanifest` registers `POST /share-target`; the service worker (`frontend/public/sw.js`, cache `gharline-shell-v2`) stages shared audio into `Calls` (consent box still required), images/PDFs into `Bills`, and text/URLs into `Call desk` without auto-uploading.
 
 ## Pre-Launch Checks & Security
@@ -175,7 +178,7 @@ Set `SARVAM_API_KEY` strictly in your host's secret environment variables, optio
 ## Tests, Build & Safety Checks
 
 ```bash
-# Backend tests (migrations, Layers 1-5, phone contact, sample audio, demo guardrails, security headers)
+# Backend tests (migrations v1-v8, Layers 1-5, streak/stories/badges, daily nudge, profile comment, security)
 python -m pytest -v
 
 # Frontend typecheck & production build
@@ -197,7 +200,8 @@ If you keep an optional local `private_eval/leak_blocklist.txt` (gitignored, one
 
 - `backend/config.py`: loads `.env` first and exposes validated settings (incl. `DEMO_*` flags)
 - `backend/demo_guard.py`: opt-in hosted demo middleware (passcode, INR spend cap, per-IP rate limit)
-- `backend/db.py`: SQLite WAL helper and idempotent migrations (`v1`–`v6`)
+- `backend/db.py`: SQLite WAL helper and idempotent migrations (`v1`–`v8`)
+- `backend/progress.py`: deterministic N-day goal streak, local-day deduplication, and 7-badge engine
 - `backend/languages.py`: 11-language metadata and curated speaker registry
 - `backend/media.py`: `ffmpeg`/`ffprobe` validation and 16 kHz WAV conversion
 - `backend/telemetry.py`: PAYG INR cost estimation and event logging
@@ -208,5 +212,5 @@ If you keep an optional local `private_eval/leak_blocklist.txt` (gitignored, one
 - `sample_data/bills/`: fabricated, watermarked sample PNGs for Document AI testing
 - `sample_data/audio/`: fabricated `bulbul:v4-flash` voice notes and 2-speaker call clip
 - `scripts/`: sample bill/audio generators, smoke checks, and `leak_scan.py`
-- `tests/`: deterministic test suites for migrations, Layers 1–5, phone contact, sample audio, demo guardrails, and security/launch checks
+- `tests/`: deterministic test suites for migrations (`v1`–`v8`), Layers 1–5, phone contact, streak/stories/badges, daily nudge, profile comment, sample audio, demo guardrails, and security/launch checks
 - `Dockerfile` / `.dockerignore`: single-origin production image (Node build -> Python 3.11 + `ffmpeg`)

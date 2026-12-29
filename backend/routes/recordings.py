@@ -24,6 +24,7 @@ from backend.media import (
     MediaValidationError,
     prepare_call_audio_wav,
 )
+from backend.progress import compute_progress
 from backend.routes.profiles import resolve_profile
 from backend.sarvam.llm import (
     LLMOutputError,
@@ -1302,6 +1303,7 @@ def apply_recording_debrief(
         conn.rollback()
         raise
 
+    compute_progress(conn, profile_id=profile_id, prune_unearned=False)
     updated_debrief = conn.execute(
         "SELECT * FROM debriefs WHERE id = ?", (debrief_id,)
     ).fetchone()

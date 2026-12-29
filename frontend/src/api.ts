@@ -3,13 +3,19 @@ import type {
   ApplyDebriefInput,
   ApplyDebriefResponse,
   AutoDebriefDraft,
+  BadgeInfo,
   CallCard,
   CallCardOpener,
+  CallLog,
+  CallLogCreateInput,
+  CallLogCreateResponse,
+  CallLogDeleteResponse,
   CallRecording,
   CallRecordingDetail,
   CallRecordingStatus,
   CreateProfileInput,
   CreateReminderInput,
+  DailyNudgeResponse,
   Debrief,
   DebriefCreateResponse,
   DocKind,
@@ -18,12 +24,17 @@ import type {
   DocumentRecord,
   DocumentStatus,
   FamilyProfile,
+  FetchDailyNudgeInput,
+  FetchProfileCommentInput,
   HealthResponse,
   ItemKind,
   ItemStatus,
   LanguageInfo,
   MemorySnippet,
   OpenItem,
+  ProfileCommentResponse,
+  ProgressCounts,
+  ProgressResponse,
   ProposedNewOpenItem,
   ReadAloudResponse,
   ReminderChannelPref,
@@ -31,6 +42,12 @@ import type {
   ReminderRecurrence,
   SpeakerOption,
   SpeakersResponse,
+  Story,
+  StoryCreateInput,
+  StoryCreateResponse,
+  StoryDeleteResponse,
+  StoryUpdateInput,
+  StreakInfo,
   TelemetryPillarBreakdown,
   TelemetrySummary,
   TranscriptSegment,
@@ -178,6 +195,10 @@ function normalizeProfile(raw: Record<string, unknown>): FamilyProfile {
     tone_pref: String(raw.tone_pref ?? "warm_respectful"),
     preferred_speaker: String(raw.preferred_speaker ?? ""),
     phone_number: typeof raw.phone_number === "string" ? raw.phone_number : "",
+    call_goal_days:
+      typeof raw.call_goal_days === "number" && Number.isFinite(raw.call_goal_days)
+        ? Math.max(1, Math.min(30, Math.round(raw.call_goal_days)))
+        : 2,
     memory_snippets,
     memory_count:
       typeof raw.memory_count === "number" ? raw.memory_count : memory_snippets.length,
@@ -1475,4 +1496,343 @@ export async function loadSampleCallRecording(
     }
   );
   return normalizeCallRecordingDetail(raw);
+}
+
+/* ============================================================
+   Phase 1 — Manual Call Logs, Progress/Streaks/Badges & Stories
+   ============================================================ */
+export function getBrowserTimeZone(): string {
+  try {
+    const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return resolved && resolved.trim() ? resolved : "Asia/Kolkata";
+  } catch {
+    return "Asia/Kolkata";
+  }
+}
+
+export function getLocalDateIso(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function normalizeCallLog(raw: Record<string, unknown>): CallLog {
+  const rec = (raw.call_log ?? raw) as Record<string, unknown>;
+  return {
+    id: String(rec.id ?? ""),
+    profile_id: String(rec.profile_id ?? ""),
+    called_at: String(rec.called_at ?? rec.created_at ?? ""),
+    local_date: String(rec.local_date ?? ""),
+    timezone: String(rec.timezone ?? rec.tz ?? getBrowserTimeZone()),
+    note: typeof rec.note === "string" ? rec.note : "",
+    created_at: String(rec.created_at ?? rec.called_at ?? ""),
+  };
+}
+
+function normalizeStreakInfo(raw: Record<string, unknown>): StreakInfo {
+  const callDatesRaw = parseJsonArray<unknown>(raw.call_dates);
+  return {
+    goal_days: Math.max(1, Math.min(30, Number(raw.goal_days ?? 2) || 2)),
+    current: Math.max(0, Number(raw.current ?? 0) || 0),
+    best: Math.max(0, Number(raw.best ?? 0) || 0),
+    days_since_call:
+      typeof raw.days_since_call === "number" && Number.isFinite(raw.days_since_call)
+        ? raw.days_since_call
+        : null,
+    last_call_date: toOptionalString(raw.last_call_date),
+    next_due_date: toOptionalString(raw.next_due_date),
+    is_overdue: Boolean(raw.is_overdue),
+    calls_in_current_window: Math.max(0, Number(raw.calls_in_current_window ?? 0) || 0),
+    goal_met_current_period: Boolean(raw.goal_met_current_period),
+    unique_call_days: Math.max(0, Number(raw.unique_call_days ?? 0) || 0),
+    total_calls: Math.max(0, Number(raw.total_calls ?? 0) || 0),
+    call_dates: callDatesRaw.map((entry) => String(entry)).filter(Boolean),
+  };
+}
+
+function normalizeBadgeInfo(raw: Record<string, unknown>): BadgeInfo {
+  return {
+    id: String(raw.id ?? ""),
+    name: String(raw.name ?? ""),
+    rule: String(raw.rule ?? ""),
+    earned: Boolean(raw.earned),
+    earned_at: toOptionalString(raw.earned_at),
+    current: Math.max(0, Number(raw.current ?? 0) || 0),
+    target: Math.max(1, Number(raw.target ?? 1) || 1),
+  };
+}
+
+function normalizeProgressCounts(raw: Record<string, unknown>): ProgressCounts {
+  return {
+    total_calls_household: Math.max(0, Number(raw.total_calls_household ?? 0) || 0),
+    resolved_items_household: Math.max(0, Number(raw.resolved_items_household ?? 0) || 0),
+    stories_household: Math.max(0, Number(raw.stories_household ?? 0) || 0),
+    profiles_count: Math.max(0, Number(raw.profiles_count ?? 0) || 0),
+    best_streak_household: Math.max(0, Number(raw.best_streak_household ?? 0) || 0),
+    active_streak_household:
+      raw.active_streak_household === undefined
+        ? 0
+        : Math.max(0, Number(raw.active_streak_household) || 0),
+  };
+}
+
+function normalizeProgressResponse(raw: Record<string, unknown>): ProgressResponse {
+  const rec = (raw.progress ?? raw) as Record<string, unknown>;
+  const streakObj =
+    rec.streak && typeof rec.streak === "object"
+      ? (rec.streak as Record<string, unknown>)
+      : {};
+  const countsObj =
+    rec.counts && typeof rec.counts === "object"
+      ? (rec.counts as Record<string, unknown>)
+      : {};
+  const badgesRaw = parseJsonArray<Record<string, unknown>>(rec.badges);
+  return {
+    profile_id: String(rec.profile_id ?? ""),
+    timezone: String(rec.timezone ?? getBrowserTimeZone()),
+    today: String(rec.today ?? getLocalDateIso()),
+    streak: normalizeStreakInfo(streakObj),
+    badges: badgesRaw.map(normalizeBadgeInfo),
+    counts: normalizeProgressCounts(countsObj),
+  };
+}
+
+function normalizeStory(raw: Record<string, unknown>): Story {
+  const rec = (raw.story ?? raw) as Record<string, unknown>;
+  return {
+    id: String(rec.id ?? ""),
+    profile_id: String(rec.profile_id ?? ""),
+    question: String(rec.question ?? ""),
+    answer: String(rec.answer ?? ""),
+    story_date: String(rec.story_date ?? ""),
+    created_at: String(rec.created_at ?? ""),
+    updated_at: typeof rec.updated_at === "string" ? rec.updated_at : undefined,
+  };
+}
+
+export async function getProgress(
+  profileId: string,
+  tz: string = getBrowserTimeZone()
+): Promise<ProgressResponse> {
+  const params = new URLSearchParams({ profile_id: profileId, tz });
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/progress?${params.toString()}`
+  );
+  return normalizeProgressResponse(raw);
+}
+
+export async function getCallLogs(profileId: string): Promise<CallLog[]> {
+  const data = await requestJson<unknown>(
+    `/api/call-logs?profile_id=${encodeURIComponent(profileId)}`
+  );
+  const items = Array.isArray(data)
+    ? data
+    : Array.isArray((data as { call_logs?: unknown[] }).call_logs)
+      ? (data as { call_logs: unknown[] }).call_logs
+      : [];
+  return items.map((item) => normalizeCallLog(item as Record<string, unknown>));
+}
+
+export async function createCallLog(
+  input: CallLogCreateInput
+): Promise<CallLogCreateResponse> {
+  const payload: CallLogCreateInput = {
+    ...input,
+    local_date: input.local_date ?? getLocalDateIso(),
+    tz: input.tz ?? getBrowserTimeZone(),
+  };
+  const raw = await requestJson<Record<string, unknown>>("/api/call-logs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return {
+    call_log: normalizeCallLog((raw.call_log ?? {}) as Record<string, unknown>),
+    progress: normalizeProgressResponse(
+      (raw.progress ?? {}) as Record<string, unknown>
+    ),
+  };
+}
+
+export async function deleteCallLog(
+  callLogId: string,
+  tz: string = getBrowserTimeZone()
+): Promise<CallLogDeleteResponse> {
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/call-logs/${encodeURIComponent(callLogId)}?tz=${encodeURIComponent(tz)}`,
+    { method: "DELETE" }
+  );
+  return {
+    deleted: Boolean(raw.deleted ?? true),
+    id: String(raw.id ?? callLogId),
+    last_call_at: toOptionalString(raw.last_call_at),
+    progress: normalizeProgressResponse(
+      (raw.progress ?? {}) as Record<string, unknown>
+    ),
+  };
+}
+
+export async function getStories(profileId: string): Promise<Story[]> {
+  const data = await requestJson<unknown>(
+    `/api/stories?profile_id=${encodeURIComponent(profileId)}`
+  );
+  const items = Array.isArray(data)
+    ? data
+    : Array.isArray((data as { stories?: unknown[] }).stories)
+      ? (data as { stories: unknown[] }).stories
+      : [];
+  return items.map((item) => normalizeStory(item as Record<string, unknown>));
+}
+
+export async function createStory(
+  input: StoryCreateInput
+): Promise<StoryCreateResponse> {
+  const payload: StoryCreateInput = {
+    ...input,
+    story_date: input.story_date ?? getLocalDateIso(),
+    tz: input.tz ?? getBrowserTimeZone(),
+  };
+  const raw = await requestJson<Record<string, unknown>>("/api/stories", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return {
+    story: normalizeStory((raw.story ?? {}) as Record<string, unknown>),
+    progress: normalizeProgressResponse(
+      (raw.progress ?? {}) as Record<string, unknown>
+    ),
+  };
+}
+
+export async function updateStory(
+  storyId: string,
+  input: StoryUpdateInput
+): Promise<Story> {
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/stories/${encodeURIComponent(storyId)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }
+  );
+  return normalizeStory(raw);
+}
+
+export async function deleteStory(
+  storyId: string,
+  tz: string = getBrowserTimeZone()
+): Promise<StoryDeleteResponse> {
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/stories/${encodeURIComponent(storyId)}?tz=${encodeURIComponent(tz)}`,
+    { method: "DELETE" }
+  );
+  return {
+    deleted: Boolean(raw.deleted ?? true),
+    id: String(raw.id ?? storyId),
+    progress: normalizeProgressResponse(
+      (raw.progress ?? {}) as Record<string, unknown>
+    ),
+  };
+}
+
+/* ============================================================
+   Phase 2 — AI Daily Nudge
+   ============================================================ */
+function normalizeDailyNudgeResponse(raw: Record<string, unknown>): DailyNudgeResponse {
+  return {
+    profile_id: String(raw.profile_id ?? ""),
+    nudge_date: String(raw.nudge_date ?? getLocalDateIso()),
+    nudge: String(raw.nudge ?? ""),
+    opener: typeof raw.opener === "string" ? raw.opener : "",
+    cache_hit: Boolean(raw.cache_hit),
+    fallback: Boolean(raw.fallback),
+    model_id: toOptionalString(raw.model_id),
+    created_at: toOptionalString(raw.created_at),
+    error: toOptionalString(raw.error),
+  };
+}
+
+export async function getCachedDailyNudge(
+  profileId: string,
+  localDate: string = getLocalDateIso(),
+  tz: string = getBrowserTimeZone()
+): Promise<DailyNudgeResponse | null> {
+  const params = new URLSearchParams({ local_date: localDate, tz });
+  const raw = await requestJson<Record<string, unknown> | null>(
+    `/api/profiles/${encodeURIComponent(profileId)}/nudge?${params.toString()}`
+  );
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  return normalizeDailyNudgeResponse(raw);
+}
+
+export async function fetchDailyNudge(
+  profileId: string,
+  input?: FetchDailyNudgeInput
+): Promise<DailyNudgeResponse> {
+  const payload = {
+    refresh: Boolean(input?.refresh),
+    local_date: input?.local_date ?? getLocalDateIso(),
+    tz: input?.tz ?? getBrowserTimeZone(),
+  };
+  const raw = await requestJson<Record<string, unknown>>(
+    `/api/profiles/${encodeURIComponent(profileId)}/nudge`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }
+  );
+  return normalizeDailyNudgeResponse(raw);
+}
+
+/* ============================================================
+   Phase 3 — Caller Profile Daily Comment
+   ============================================================ */
+function normalizeProfileCommentResponse(
+  raw: Record<string, unknown>
+): ProfileCommentResponse {
+  return {
+    comment_date: String(raw.comment_date ?? getLocalDateIso()),
+    comment: String(raw.comment ?? ""),
+    cache_hit: Boolean(raw.cache_hit),
+    fallback: Boolean(raw.fallback),
+    model_id: toOptionalString(raw.model_id),
+    created_at: toOptionalString(raw.created_at),
+    error: toOptionalString(raw.error),
+  };
+}
+
+export async function getCachedProfileComment(
+  localDate: string = getLocalDateIso(),
+  tz: string = getBrowserTimeZone()
+): Promise<ProfileCommentResponse | null> {
+  const params = new URLSearchParams({ local_date: localDate, tz });
+  const raw = await requestJson<Record<string, unknown> | null>(
+    `/api/profile/comment?${params.toString()}`
+  );
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  return normalizeProfileCommentResponse(raw);
+}
+
+export async function fetchProfileComment(
+  input?: FetchProfileCommentInput
+): Promise<ProfileCommentResponse> {
+  const payload = {
+    refresh: Boolean(input?.refresh),
+    local_date: input?.local_date ?? getLocalDateIso(),
+    tz: input?.tz ?? getBrowserTimeZone(),
+  };
+  const raw = await requestJson<Record<string, unknown>>("/api/profile/comment", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return normalizeProfileCommentResponse(raw);
 }

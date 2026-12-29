@@ -61,6 +61,7 @@ export interface FamilyProfile {
   tone_pref: TonePref | string;
   preferred_speaker: string;
   phone_number?: string;
+  call_goal_days?: number;
   memory_snippets: MemorySnippet[];
   memory_count: number;
   last_call_at: string | null;
@@ -77,6 +78,7 @@ export interface CreateProfileInput {
   tone_pref: TonePref;
   preferred_speaker?: string;
   phone_number?: string;
+  call_goal_days?: number;
 }
 
 export interface UpdateProfileInput {
@@ -86,6 +88,7 @@ export interface UpdateProfileInput {
   tone_pref?: TonePref;
   preferred_speaker?: string;
   phone_number?: string;
+  call_goal_days?: number;
 }
 
 export interface VoiceNote {
@@ -427,4 +430,155 @@ export interface UpdateReminderInput {
   notes?: string;
   is_active?: boolean;
   last_notified_at?: string | null;
+}
+
+/* ============================================================
+   Phase 1 — Manual Call Logs, Goal Streak, Badges & Stories
+   ============================================================ */
+export interface CallLog {
+  id: string;
+  profile_id: string;
+  called_at: string;
+  local_date: string;
+  timezone: string;
+  note: string;
+  created_at: string;
+}
+
+export interface CallLogCreateInput {
+  profile_id: string;
+  called_at?: string;
+  local_date?: string;
+  tz?: string;
+  note?: string;
+}
+
+export interface StreakInfo {
+  goal_days: number;
+  current: number;
+  best: number;
+  days_since_call: number | null;
+  last_call_date: string | null;
+  next_due_date: string | null;
+  is_overdue: boolean;
+  calls_in_current_window: number;
+  goal_met_current_period: boolean;
+  unique_call_days: number;
+  total_calls: number;
+  call_dates: string[];
+}
+
+export interface BadgeInfo {
+  id: string;
+  name: string;
+  rule: string;
+  earned: boolean;
+  earned_at: string | null;
+  current: number;
+  target: number;
+}
+
+export interface ProgressCounts {
+  total_calls_household: number;
+  resolved_items_household: number;
+  stories_household: number;
+  profiles_count: number;
+  best_streak_household: number;
+  active_streak_household?: number;
+}
+
+export interface ProgressResponse {
+  profile_id: string;
+  timezone: string;
+  today: string;
+  streak: StreakInfo;
+  badges: BadgeInfo[];
+  counts: ProgressCounts;
+}
+
+export interface CallLogCreateResponse {
+  call_log: CallLog;
+  progress: ProgressResponse;
+}
+
+export interface CallLogDeleteResponse {
+  deleted: boolean;
+  id: string;
+  last_call_at: string | null;
+  progress: ProgressResponse;
+}
+
+export interface Story {
+  id: string;
+  profile_id: string;
+  question: string;
+  answer: string;
+  story_date: string;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface StoryCreateInput {
+  profile_id: string;
+  question: string;
+  answer: string;
+  story_date?: string;
+  tz?: string;
+}
+
+export interface StoryCreateResponse {
+  story: Story;
+  progress: ProgressResponse;
+}
+
+export interface StoryUpdateInput {
+  question?: string;
+  answer?: string;
+  story_date?: string;
+}
+
+export interface StoryDeleteResponse {
+  deleted: boolean;
+  id: string;
+  progress: ProgressResponse;
+}
+
+/* ============================================================
+   Phase 2 — AI Daily Nudge
+   ============================================================ */
+export interface DailyNudgeResponse {
+  profile_id: string;
+  nudge_date: string;
+  nudge: string;
+  opener: string;
+  cache_hit: boolean;
+  fallback: boolean;
+  model_id: string | null;
+  created_at: string | null;
+  error: string | null;
+}
+
+export interface FetchDailyNudgeInput {
+  refresh?: boolean;
+  local_date?: string;
+  tz?: string;
+}
+
+/* ============================================================
+   Phase 3 — Caller Profile Daily Comment
+   ============================================================ */
+export interface ProfileCommentResponse {
+  comment_date: string;
+  comment: string;
+  cache_hit: boolean;
+  fallback: boolean;
+  model_id: string | null;
+  created_at: string | null;
+  error: string | null;
+}
+
+export interface FetchProfileCommentInput {
+  refresh?: boolean;
+  local_date?: string;
+  tz?: string;
 }

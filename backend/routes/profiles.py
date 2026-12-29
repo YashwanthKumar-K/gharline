@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,22 @@ from backend.languages import (
     validate_speaker_for_language,
     validate_tone_pref,
 )
+from backend.progress import (
+    DEFAULT_CALL_GOAL_DAYS,
+    DEFAULT_TIMEZONE,
+    compute_progress,
+    parse_local_date,
+    require_local_date,
+    resolve_progress_tz,
+    validate_call_goal_days,
+)
 from backend.routes.health import SAFE_BETA_LABEL
+from backend.sarvam.llm import (
+    LLM_MODEL_ID,
+    generate_daily_nudge,
+    generate_profile_comment,
+)
+from backend.telemetry import record_event
 
 router = APIRouter(prefix="/api", tags=["layer2"])
 
@@ -110,6 +126,11 @@ def serialize_profile(row: sqlite3.Row | dict[str, Any], open_item_count: int) -
         "tone_pref": row["tone_pref"],
         "preferred_speaker": row["preferred_speaker"],
         "phone_number": row["phone_number"] if "phone_number" in row.keys() else "",
+        "call_goal_days": (
+            int(row["call_goal_days"])
+            if "call_goal_days" in row.keys() and row["call_goal_days"] is not None
+            else DEFAULT_CALL_GOAL_DAYS
+        ),
         "memory_snippets": memories,
         "memory_count": len(memories),
         "last_call_at": row["last_call_at"],
@@ -184,6 +205,7 @@ class CreateProfileRequest(BaseModel):
     tone_pref: str = "warm_respectful"
     preferred_speaker: str | None = None
     phone_number: str = ""
+    call_goal_days: int = DEFAULT_CALL_GOAL_DAYS
     is_sample: bool = False
 
 
@@ -194,6 +216,7 @@ class UpdateProfileRequest(BaseModel):
     tone_pref: str | None = None
     preferred_speaker: str | None = None
     phone_number: str | None = None
+    call_goal_days: int | None = None
     is_sample: bool | None = None
 
 
@@ -268,6 +291,7 @@ def create_profile(
         preferred_speaker = get_default_speaker(language_code)
 
     phone_number, phone_match_digits = normalize_phone_number(body.phone_number)
+    call_goal_days = validate_call_goal_days(body.call_goal_days)
 
     profile_id = str(uuid.uuid4())
     now = utc_now_iso()
@@ -276,9 +300,9 @@ def create_profile(
         INSERT INTO family_profiles (
             id, display_name, relationship, language_code, tone_pref,
             preferred_speaker, phone_number, phone_match_digits,
-            memory_snippets_json, last_call_at,
+            call_goal_days, memory_snippets_json, last_call_at,
             is_sample, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL, ?, ?, ?)
         """,
         (
             profile_id,
@@ -289,6 +313,7 @@ def create_profile(
             preferred_speaker,
             phone_number,
             phone_match_digits,
+            call_goal_days,
             1 if body.is_sample else 0,
             now,
             now,
@@ -358,13 +383,21 @@ def update_profile(
     if "phone_number" in updates:
         phone_number, phone_match_digits = normalize_phone_number(updates["phone_number"])
 
+    call_goal_days = (
+        int(existing["call_goal_days"])
+        if "call_goal_days" in existing.keys() and existing["call_goal_days"] is not None
+        else DEFAULT_CALL_GOAL_DAYS
+    )
+    if "call_goal_days" in updates:
+        call_goal_days = validate_call_goal_days(updates["call_goal_days"])
+
     now = utc_now_iso()
     conn.execute(
         """
         UPDATE family_profiles
         SET display_name = ?, relationship = ?, language_code = ?, tone_pref = ?,
             preferred_speaker = ?, phone_number = ?, phone_match_digits = ?,
-            is_sample = ?, updated_at = ?
+            call_goal_days = ?, is_sample = ?, updated_at = ?
         WHERE id = ?
         """,
         (
@@ -375,6 +408,7 @@ def update_profile(
             preferred_speaker,
             phone_number,
             phone_match_digits,
+            call_goal_days,
             is_sample,
             now,
             profile_id,
@@ -402,6 +436,7 @@ def delete_profile(
     _cleanup_profile_audio(conn, profile_id)
     conn.execute("DELETE FROM family_profiles WHERE id = ?", (profile_id,))
     conn.commit()
+    compute_progress(conn, profile_id=None, prune_unearned=True)
     return {"deleted": True, "id": profile_id}
 
 
@@ -498,4 +533,426 @@ def delete_memory(
         "deleted": True,
         "memory_id": mem_id,
         "profile": _fetch_profile_with_count(conn, profile_id),
+    }
+
+
+class DailyNudgeRequest(BaseModel):
+    refresh: bool = False
+    local_date: str | None = None
+    tz: str | None = None
+
+
+def _plain_nudge_reminder(display_name: str) -> str:
+    return f"Check in with {display_name} when you have a few minutes today."
+
+
+def _sanitize_nudge_error(
+    exc: Exception, default_message: str = "Daily nudge is temporarily unavailable."
+) -> str:
+    text = str(exc).strip()
+    if (
+        not text
+        or "sk_" in text
+        or "SARVAM_API_KEY" in text
+        or "api-subscription-key" in text.lower()
+    ):
+        return default_message
+    return text[:200]
+
+
+def _resolve_nudge_date(local_date: str | None, tz: str | None) -> tuple[str, str]:
+    tz_info, tz_name = resolve_progress_tz(tz)
+    if local_date is not None and local_date.strip():
+        return require_local_date(local_date, field_name="local_date"), tz_name
+    return datetime.now(timezone.utc).astimezone(tz_info).date().isoformat(), tz_name
+
+
+def _serialize_cached_nudge(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    return {
+        "profile_id": row["profile_id"],
+        "nudge_date": row["nudge_date"],
+        "nudge": row["nudge"],
+        "opener": row["opener"],
+        "cache_hit": True,
+        "fallback": False,
+        "model_id": row["model_id"],
+        "created_at": row["created_at"],
+        "error": None,
+    }
+
+
+def _build_nudge_payload(
+    conn: sqlite3.Connection,
+    profile: dict[str, Any],
+    progress: dict[str, Any],
+    nudge_date: str,
+) -> dict[str, Any]:
+    lang_info = get_language(profile["language_code"] or DEFAULT_LANGUAGE_CODE)
+    open_rows = conn.execute(
+        """
+        SELECT title_en FROM open_items
+        WHERE profile_id = ? AND status = 'open'
+        ORDER BY created_at DESC, rowid DESC
+        LIMIT 5
+        """,
+        (profile["id"],),
+    ).fetchall()
+    open_items = [
+        str(row["title_en"]).strip()
+        for row in open_rows
+        if str(row["title_en"] or "").strip()
+    ]
+
+    raw_memories = _safe_json_loads(profile["memory_snippets_json"], [])
+    memories: list[str] = []
+    if isinstance(raw_memories, list):
+        for entry in raw_memories:
+            text = (
+                str(entry.get("text") or "").strip()
+                if isinstance(entry, dict)
+                else str(entry or "").strip()
+            )
+            if text:
+                memories.append(text)
+            if len(memories) >= 5:
+                break
+
+    return {
+        "name": profile["display_name"],
+        "relationship": profile["relationship"],
+        "language": lang_info["name"],
+        "days_since_call": progress["streak"]["days_since_call"],
+        "streak": progress["streak"]["current"],
+        "open_items": open_items,
+        "memories": memories,
+        "today": nudge_date,
+    }
+
+
+@router.get("/profiles/{profile_id}/nudge")
+def get_daily_nudge(
+    profile_id: str,
+    local_date: str | None = Query(default=None),
+    tz: str = Query(default=DEFAULT_TIMEZONE),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any] | None:
+    """Read today's cached daily nudge without ever invoking the LLM."""
+    resolve_profile(conn, profile_id)
+    nudge_date, _ = _resolve_nudge_date(local_date, tz)
+    row = conn.execute(
+        "SELECT * FROM daily_nudges WHERE profile_id = ? AND nudge_date = ?",
+        (profile_id, nudge_date),
+    ).fetchone()
+    if row is None:
+        return None
+    return _serialize_cached_nudge(row)
+
+
+@router.post("/profiles/{profile_id}/nudge")
+def create_or_get_daily_nudge(
+    profile_id: str,
+    body: DailyNudgeRequest | None = None,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """Return cached daily nudge or generate one via LLM (falling back to plain reminder on error)."""
+    profile = resolve_profile(conn, profile_id)
+    req = body or DailyNudgeRequest()
+    nudge_date, tz_name = _resolve_nudge_date(req.local_date, req.tz)
+
+    if not req.refresh:
+        cached = conn.execute(
+            "SELECT * FROM daily_nudges WHERE profile_id = ? AND nudge_date = ?",
+            (profile_id, nudge_date),
+        ).fetchone()
+        if cached is not None:
+            record_event(
+                conn,
+                layer=2,
+                product_pillar="llm",
+                model_id=str(cached["model_id"]),
+                operation="daily_nudge",
+                units={
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "cached_input_tokens": 0,
+                },
+                estimated_inr=0.0,
+                latency_ms=0,
+                cache_hit=True,
+                status="ok",
+                commit=True,
+            )
+            return _serialize_cached_nudge(cached)
+
+    today_override = parse_local_date(nudge_date)
+    progress = compute_progress(
+        conn,
+        profile_id=profile_id,
+        tz_name=tz_name,
+        today_override=today_override,
+        prune_unearned=False,
+    )
+    payload = _build_nudge_payload(conn, profile, progress, nudge_date)
+    llm_usage: dict[str, Any] = {}
+
+    try:
+        result = generate_daily_nudge(payload, usage_out=llm_usage)
+    except Exception as exc:
+        record_event(
+            conn,
+            layer=2,
+            product_pillar="llm",
+            model_id=LLM_MODEL_ID,
+            operation="daily_nudge",
+            units={},
+            estimated_inr=0.0,
+            cache_hit=False,
+            status="error",
+            error_code=type(exc).__name__,
+            commit=True,
+        )
+        return {
+            "profile_id": profile_id,
+            "nudge_date": nudge_date,
+            "nudge": _plain_nudge_reminder(profile["display_name"]),
+            "opener": "",
+            "cache_hit": False,
+            "fallback": True,
+            "model_id": None,
+            "created_at": None,
+            "error": _sanitize_nudge_error(exc),
+        }
+
+    model_id = str(llm_usage.get("model_id") or LLM_MODEL_ID)
+    now = utc_now_iso()
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO daily_nudges (profile_id, nudge_date, nudge, opener, model_id, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(profile_id, nudge_date) DO UPDATE SET
+                nudge = excluded.nudge,
+                opener = excluded.opener,
+                model_id = excluded.model_id,
+                created_at = excluded.created_at
+            """,
+            (profile_id, nudge_date, result["nudge"], result["opener"], model_id, now),
+        )
+        record_event(
+            conn,
+            layer=2,
+            product_pillar="llm",
+            model_id=model_id,
+            operation="daily_nudge",
+            units={
+                "input_tokens": llm_usage.get("input_tokens", 0),
+                "output_tokens": llm_usage.get("output_tokens", 0),
+                "cached_input_tokens": llm_usage.get("cached_input_tokens", 0),
+                "attempts": llm_usage.get("attempts", 1),
+                "used_fallback_format": bool(llm_usage.get("used_fallback_format", False)),
+            },
+            estimated_inr=llm_usage.get("estimated_inr", 0.0),
+            latency_ms=llm_usage.get("latency_ms"),
+            cache_hit=False,
+            status="ok",
+            commit=False,
+        )
+
+    return {
+        "profile_id": profile_id,
+        "nudge_date": nudge_date,
+        "nudge": result["nudge"],
+        "opener": result["opener"],
+        "cache_hit": False,
+        "fallback": False,
+        "model_id": model_id,
+        "created_at": now,
+        "error": None,
+    }
+
+
+class ProfileCommentRequest(BaseModel):
+    refresh: bool = False
+    local_date: str | None = None
+    tz: str | None = None
+
+
+def _plain_profile_comment(
+    total_calls: int, earned_count: int, stories_saved: int
+) -> str:
+    if total_calls == 0:
+        return "Log your first call to start your family calling streak and badges."
+    call_word = "call" if total_calls == 1 else "calls"
+    story_word = "story" if stories_saved == 1 else "stories"
+    return (
+        f"{total_calls} {call_word} logged, {earned_count} of 7 badges earned, "
+        f"and {stories_saved} {story_word} saved."
+    )
+
+
+def _serialize_cached_profile_comment(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    return {
+        "comment_date": row["comment_date"],
+        "comment": row["comment"],
+        "cache_hit": True,
+        "fallback": False,
+        "model_id": row["model_id"],
+        "created_at": row["created_at"],
+        "error": None,
+    }
+
+
+def _build_profile_comment_payload(
+    progress: dict[str, Any], comment_date: str
+) -> dict[str, Any]:
+    counts = progress["counts"]
+    earned_badges = [b["name"] for b in progress["badges"] if b.get("earned")]
+    return {
+        "profiles_count": int(counts["profiles_count"]),
+        "total_calls": int(counts["total_calls_household"]),
+        "best_streak": int(counts["best_streak_household"]),
+        "active_streak": int(counts["active_streak_household"]),
+        "resolved_items": int(counts["resolved_items_household"]),
+        "stories_saved": int(counts["stories_household"]),
+        "earned_badges": earned_badges,
+        "today": comment_date,
+    }
+
+
+@router.get("/profile/comment")
+def get_profile_comment(
+    local_date: str | None = Query(default=None),
+    tz: str = Query(default=DEFAULT_TIMEZONE),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any] | None:
+    """Read today's cached household profile comment without ever invoking the LLM."""
+    comment_date, _ = _resolve_nudge_date(local_date, tz)
+    row = conn.execute(
+        "SELECT * FROM profile_comments WHERE comment_date = ?",
+        (comment_date,),
+    ).fetchone()
+    if row is None:
+        return None
+    return _serialize_cached_profile_comment(row)
+
+
+@router.post("/profile/comment")
+def create_or_get_profile_comment(
+    body: ProfileCommentRequest | None = None,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """Return cached household profile comment or generate one via LLM with factual fallback."""
+    req = body or ProfileCommentRequest()
+    comment_date, tz_name = _resolve_nudge_date(req.local_date, req.tz)
+
+    if not req.refresh:
+        cached = conn.execute(
+            "SELECT * FROM profile_comments WHERE comment_date = ?",
+            (comment_date,),
+        ).fetchone()
+        if cached is not None:
+            record_event(
+                conn,
+                layer=2,
+                product_pillar="llm",
+                model_id=str(cached["model_id"]),
+                operation="profile_comment",
+                units={
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "cached_input_tokens": 0,
+                },
+                estimated_inr=0.0,
+                latency_ms=0,
+                cache_hit=True,
+                status="ok",
+                commit=True,
+            )
+            return _serialize_cached_profile_comment(cached)
+
+    today_override = parse_local_date(comment_date)
+    progress = compute_progress(
+        conn,
+        profile_id=None,
+        tz_name=tz_name,
+        today_override=today_override,
+        prune_unearned=False,
+    )
+    payload = _build_profile_comment_payload(progress, comment_date)
+    llm_usage: dict[str, Any] = {}
+
+    try:
+        result = generate_profile_comment(payload, usage_out=llm_usage)
+    except Exception as exc:
+        record_event(
+            conn,
+            layer=2,
+            product_pillar="llm",
+            model_id=LLM_MODEL_ID,
+            operation="profile_comment",
+            units={},
+            estimated_inr=0.0,
+            cache_hit=False,
+            status="error",
+            error_code=type(exc).__name__,
+            commit=True,
+        )
+        return {
+            "comment_date": comment_date,
+            "comment": _plain_profile_comment(
+                payload["total_calls"],
+                len(payload["earned_badges"]),
+                payload["stories_saved"],
+            ),
+            "cache_hit": False,
+            "fallback": True,
+            "model_id": None,
+            "created_at": None,
+            "error": _sanitize_nudge_error(
+                exc, default_message="Profile note is temporarily unavailable."
+            ),
+        }
+
+    model_id = str(llm_usage.get("model_id") or LLM_MODEL_ID)
+    now = utc_now_iso()
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO profile_comments (comment_date, comment, model_id, created_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(comment_date) DO UPDATE SET
+                comment = excluded.comment,
+                model_id = excluded.model_id,
+                created_at = excluded.created_at
+            """,
+            (comment_date, result["comment"], model_id, now),
+        )
+        record_event(
+            conn,
+            layer=2,
+            product_pillar="llm",
+            model_id=model_id,
+            operation="profile_comment",
+            units={
+                "input_tokens": llm_usage.get("input_tokens", 0),
+                "output_tokens": llm_usage.get("output_tokens", 0),
+                "cached_input_tokens": llm_usage.get("cached_input_tokens", 0),
+                "attempts": llm_usage.get("attempts", 1),
+                "used_fallback_format": bool(llm_usage.get("used_fallback_format", False)),
+            },
+            estimated_inr=llm_usage.get("estimated_inr", 0.0),
+            latency_ms=llm_usage.get("latency_ms"),
+            cache_hit=False,
+            status="ok",
+            commit=False,
+        )
+
+    return {
+        "comment_date": comment_date,
+        "comment": result["comment"],
+        "cache_hit": False,
+        "fallback": False,
+        "model_id": model_id,
+        "created_at": now,
+        "error": None,
     }

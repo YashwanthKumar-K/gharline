@@ -10,9 +10,11 @@ import {
   Keyboard,
   Loader2,
   Mic,
+  Phone,
   PhoneCall,
   Plus,
   RefreshCw,
+  Undo2,
   Volume2,
   X,
 } from "lucide-react";
@@ -20,21 +22,33 @@ import {
   ApiError,
   createAudioDebrief,
   createAudioVoiceNote,
+  createCallLog,
   createOpenItem,
+  createStory,
   createTextDebrief,
   createTextVoiceNote,
+  deleteCallLog,
+  deleteStory,
   detectIndicLang,
+  fetchDailyNudge,
   formatSpeakerLabel,
   generateCallCard,
+  getBrowserTimeZone,
+  getCachedDailyNudge,
   getCallCards,
+  getCallLogs,
   getDebriefs,
+  getLocalDateIso,
   getOpenItems,
+  getProgress,
+  getStories,
   getVoiceNotes,
   loadSampleVoiceNote,
   readCallCardAloud,
   toHtmlLang,
   updateCallCardScript,
   updateOpenItem,
+  updateStory,
 } from "../api";
 import { AudioBar } from "../components/AudioBar";
 import { Banner } from "../components/Banner";
@@ -45,25 +59,30 @@ import {
 } from "../components/Controls";
 import { KolamMotif } from "../components/KolamMotif";
 import {
+  CallCadenceView,
+  DailyNudgeStrip,
   EmptyState,
   MonthlySummaryCard,
-  WeeklyKolamHeatmap,
+  StoriesSection,
 } from "../components/UiExtras";
 import { VoiceRecorder } from "../components/VoiceRecorder";
 import {
-  computeCallStreak,
-  computeWeeklyHeatmap,
+  formatLocalDateLabel,
   notifyFirstGenerationSuccess,
 } from "../utils/uiHelpers";
 import type {
   CallCard,
+  CallLog,
+  DailyNudgeResponse,
   Debrief,
   FamilyProfile,
   ItemKind,
   ItemStatus,
   LanguageInfo,
   OpenItem,
+  ProgressResponse,
   SpeakerOption,
+  Story,
   VoiceNote,
 } from "../types";
 
@@ -103,7 +122,6 @@ const ITEM_FILTER_OPTIONS: Array<{ value: "open" | "resolved" | "all"; label: st
   { value: "all", label: "All" },
 ];
 
-const WEEKLY_CALL_TARGET = 4;
 const AVATAR_RING_RADIUS = 26;
 const AVATAR_RING_CIRCUMFERENCE = 2 * Math.PI * AVATAR_RING_RADIUS;
 const SWIPE_LOCK_PX = 8;
@@ -519,6 +537,27 @@ export function HomeView({
   const [openItems, setOpenItems] = useState<OpenItem[]>([]);
   const [callCard, setCallCard] = useState<CallCard | null>(null);
   const [debriefs, setDebriefs] = useState<Debrief[]>([]);
+  const [progress, setProgress] = useState<ProgressResponse | null>(null);
+  const [callLogs, setCallLogs] = useState<CallLog[]>([]);
+  const [stories, setStories] = useState<Story[]>([]);
+  const [serverLastCallAt, setServerLastCallAt] = useState<string | null>(
+    profile.last_call_at || null
+  );
+  const [loggingCall, setLoggingCall] = useState(false);
+  const [undoingCallLogId, setUndoingCallLogId] = useState<string | null>(null);
+  const [callLogNotice, setCallLogNotice] = useState<{
+    tone: "success" | "error";
+    text: string;
+    undoCallLogId?: string | null;
+  } | null>(null);
+  const [dailyNudge, setDailyNudge] = useState<DailyNudgeResponse | null>(null);
+  const [nudgeLoading, setNudgeLoading] = useState(false);
+  const [nudgeRefreshing, setNudgeRefreshing] = useState(false);
+  const nudgeAttemptedRef = useRef<Set<string>>(new Set());
+  const activeProfileIdRef = useRef(profile.id);
+  activeProfileIdRef.current = profile.id;
+  const onDataChangedRef = useRef(onDataChanged);
+  onDataChangedRef.current = onDataChanged;
   const [loadingData, setLoadingData] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -656,6 +695,11 @@ export function HomeView({
     setOpenItems([]);
     setCallCard(null);
     setDebriefs([]);
+    setProgress(null);
+    setCallLogs([]);
+    setStories([]);
+    setServerLastCallAt(profile.last_call_at || null);
+    setCallLogNotice(null);
     setScriptDraft("");
     setAudioUrl(null);
     setAudioMeta({
@@ -681,17 +725,24 @@ export function HomeView({
     setLoadingData(true);
     setLoadError(null);
 
+    const tz = getBrowserTimeZone();
     Promise.all([
       getVoiceNotes(profile.id),
       getOpenItems(profile.id),
       getCallCards(profile.id),
       getDebriefs(profile.id),
+      getProgress(profile.id, tz),
+      getCallLogs(profile.id),
+      getStories(profile.id),
     ])
-      .then(([notes, items, cards, debriefList]) => {
+      .then(([notes, items, cards, debriefList, progressRes, callLogList, storyList]) => {
         if (cancelled) return;
         setVoiceNotes(notes);
         setOpenItems(items);
         setDebriefs(debriefList);
+        setProgress(progressRes);
+        setCallLogs(callLogList);
+        setStories(storyList);
         const latest = cards[0] ?? null;
         setCallCard(latest);
         setScriptDraft(latest?.script_local ?? "");
@@ -743,66 +794,56 @@ export function HomeView({
 
   const openCount = openOnlyItems.length;
 
-  const callDates = useMemo<Array<string | null | undefined>>(() => {
-    const dates: Array<string | null | undefined> = debriefs.map(
-      (entry) => entry.created_at
-    );
-    if (profile.last_call_at) {
-      const lastMs = new Date(profile.last_call_at).getTime();
-      const matchesDebrief =
-        !Number.isNaN(lastMs) &&
-        debriefs.some((entry) => {
-          const ms = new Date(entry.created_at).getTime();
-          return !Number.isNaN(ms) && Math.abs(ms - lastMs) <= 5000;
-        });
-      if (!matchesDebrief) {
-        dates.unshift(profile.last_call_at);
-      }
+  useEffect(() => {
+    setServerLastCallAt(profile.last_call_at || null);
+  }, [profile.id, profile.last_call_at]);
+
+  const prevGoalTrackerRef = useRef<{ profileId: string; goalDays: number }>({
+    profileId: profile.id,
+    goalDays: profile.call_goal_days ?? 2,
+  });
+
+  useEffect(() => {
+    const nextGoal = profile.call_goal_days ?? 2;
+    const prev = prevGoalTrackerRef.current;
+    prevGoalTrackerRef.current = { profileId: profile.id, goalDays: nextGoal };
+    if (prev.profileId !== profile.id || prev.goalDays === nextGoal) {
+      return;
     }
-    return dates;
-  }, [profile.last_call_at, debriefs]);
+    let cancelled = false;
+    getProgress(profile.id, getBrowserTimeZone())
+      .then((res) => {
+        if (!cancelled) setProgress(res);
+      })
+      .catch(() => {
+        // Keep previous progress snapshot if background refresh fails.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [profile.call_goal_days, profile.id]);
 
-  const latestCallAt = useMemo(() => {
-    let newestIso: string | null = profile.last_call_at ?? null;
-    let newestMs = newestIso ? new Date(newestIso).getTime() : Number.NaN;
-    for (const iso of callDates) {
-      if (!iso) continue;
-      const ms = new Date(iso).getTime();
-      if (!Number.isFinite(ms)) continue;
-      if (!Number.isFinite(newestMs) || ms > newestMs) {
-        newestMs = ms;
-        newestIso = iso;
-      }
-    }
-    return newestIso;
-  }, [callDates, profile.last_call_at]);
+  const latestCallAt = serverLastCallAt;
 
-  const callsThisWeek = useMemo(() => {
-    const nowMs = Date.now();
-    const weekStartMs = nowMs - 7 * 86_400_000;
-    let count = 0;
-    for (const raw of callDates) {
-      if (!raw) continue;
-      const ms = new Date(raw).getTime();
-      if (Number.isFinite(ms) && ms >= weekStartMs && ms <= nowMs + 60_000) {
-        count += 1;
-      }
-    }
-    return count;
-  }, [callDates]);
+  const goalDays = progress?.streak.goal_days ?? profile.call_goal_days ?? 2;
+  const streakCurrent = progress?.streak.current ?? 0;
+  const streakBest = progress?.streak.best ?? 0;
+  const effectiveDaysSinceCall = progress
+    ? progress.streak.days_since_call
+    : getDaysSince(latestCallAt);
 
-  const kolamProgressLevel = Math.min(1, callsThisWeek / WEEKLY_CALL_TARGET);
-
-  const callStreak = useMemo(() => computeCallStreak(callDates), [callDates]);
-  const heatmapWeeks = useMemo(
-    () => computeWeeklyHeatmap(callDates, 12),
-    [callDates]
-  );
+  const kolamProgressLevel =
+    effectiveDaysSinceCall === null
+      ? 0
+      : effectiveDaysSinceCall === 0
+        ? 1
+        : Math.max(0, 1 - effectiveDaysSinceCall / (goalDays + 1));
 
   const monthlySummary = useMemo(() => {
     const now = new Date();
     const year = now.getFullYear();
     const month = now.getMonth();
+    const monthPrefix = `${year}-${String(month + 1).padStart(2, "0")}-`;
     const monthLabel = now.toLocaleString(undefined, {
       month: "long",
       year: "numeric",
@@ -818,30 +859,27 @@ export function HomeView({
       );
     };
 
-    const monthDebriefs = debriefs.filter((entry) => isSameMonth(entry.created_at));
-    let callsCount = monthDebriefs.length;
-
-    if (profile.last_call_at && isSameMonth(profile.last_call_at)) {
-      const lastMs = new Date(profile.last_call_at).getTime();
-      const matchesDebrief = monthDebriefs.some((entry) => {
-        const ms = new Date(entry.created_at).getTime();
-        return !Number.isNaN(ms) && Math.abs(ms - lastMs) <= 5000;
-      });
-      if (!matchesDebrief) {
-        callsCount += 1;
-      }
-    }
+    const callsCount = progress
+      ? progress.streak.call_dates.filter((d) => d.startsWith(monthPrefix)).length
+      : debriefs.filter((entry) => isSameMonth(entry.created_at)).length;
 
     const resolvedCount = openItems.filter(
       (item) => item.status === "resolved" && isSameMonth(item.resolved_at)
     ).length;
 
+    const nextDueDate = progress?.streak.next_due_date ?? null;
+    const todayIso = progress?.today ?? getLocalDateIso();
     const firstWithHint = openOnlyItems.find((item) => item.due_hint?.trim());
-    const nextCallLabel =
-      firstWithHint?.due_hint?.trim() ||
-      (openCount > 0
-        ? `${openCount} open ${openCount === 1 ? "item" : "items"}`
-        : "No call scheduled");
+    const nextCallLabel = nextDueDate
+      ? progress?.streak.is_overdue
+        ? `Overdue (${formatLocalDateLabel(nextDueDate)})`
+        : nextDueDate === todayIso
+          ? "Due today"
+          : `Due ${formatLocalDateLabel(nextDueDate)}`
+      : firstWithHint?.due_hint?.trim() ||
+        (openCount > 0
+          ? `${openCount} open ${openCount === 1 ? "item" : "items"}`
+          : "No call scheduled");
 
     return {
       monthLabel,
@@ -849,9 +887,243 @@ export function HomeView({
       resolvedCount,
       nextCallLabel,
     };
-  }, [debriefs, openCount, openItems, openOnlyItems, profile.last_call_at]);
+  }, [debriefs, openCount, openItems, openOnlyItems, progress]);
 
   const scriptDirty = callCard !== null && scriptDraft !== callCard.script_local;
+
+  const refreshProgress = async () => {
+    try {
+      const res = await getProgress(profile.id, getBrowserTimeZone());
+      setProgress(res);
+    } catch {
+      // Keep current progress snapshot if refresh fails.
+    }
+  };
+
+  const makePlainFallbackNudge = useCallback(
+    (
+      profileId: string,
+      displayName: string,
+      localDate: string,
+      errorMsg: string | null
+    ): DailyNudgeResponse => ({
+      profile_id: profileId,
+      nudge_date: localDate,
+      nudge: `Check in with ${displayName} when you have a few minutes today.`,
+      opener: "",
+      cache_hit: false,
+      fallback: true,
+      model_id: null,
+      created_at: null,
+      error: errorMsg,
+    }),
+    []
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const localDate = getLocalDateIso();
+    const tz = getBrowserTimeZone();
+    const attemptKey = `${profile.id}:${localDate}`;
+
+    setDailyNudge(null);
+    setNudgeRefreshing(false);
+    setNudgeLoading(true);
+
+    getCachedDailyNudge(profile.id, localDate, tz)
+      .then((cached) => {
+        if (cancelled) return null;
+        if (cached) {
+          setDailyNudge(cached);
+          setNudgeLoading(false);
+          return null;
+        }
+        if (nudgeAttemptedRef.current.has(attemptKey)) {
+          setDailyNudge(
+            makePlainFallbackNudge(
+              profile.id,
+              profile.display_name,
+              localDate,
+              null
+            )
+          );
+          setNudgeLoading(false);
+          return null;
+        }
+        nudgeAttemptedRef.current.add(attemptKey);
+        return fetchDailyNudge(profile.id, {
+          refresh: false,
+          local_date: localDate,
+          tz,
+        });
+      })
+      .then((fetched) => {
+        if (cancelled || !fetched) return;
+        const safeNudge =
+          fetched.nudge.trim() ||
+          `Check in with ${profile.display_name} when you have a few minutes today.`;
+        setDailyNudge({
+          ...fetched,
+          nudge: safeNudge,
+        });
+        if (!fetched.cache_hit && !fetched.fallback) {
+          onDataChangedRef.current();
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        nudgeAttemptedRef.current.add(attemptKey);
+        setDailyNudge(
+          makePlainFallbackNudge(
+            profile.id,
+            profile.display_name,
+            localDate,
+            err instanceof ApiError ? err.message : "Could not reach nudge service."
+          )
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setNudgeLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [makePlainFallbackNudge, profile.display_name, profile.id]);
+
+  const handleRefreshNudge = async () => {
+    if (nudgeRefreshing || nudgeLoading) return;
+    const requestedProfileId = profile.id;
+    const requestedName = profile.display_name;
+    const localDate = getLocalDateIso();
+    const tz = getBrowserTimeZone();
+    nudgeAttemptedRef.current.add(`${requestedProfileId}:${localDate}`);
+    setNudgeRefreshing(true);
+    try {
+      const res = await fetchDailyNudge(requestedProfileId, {
+        refresh: true,
+        local_date: localDate,
+        tz,
+      });
+      if (activeProfileIdRef.current !== requestedProfileId) return;
+      const safeNudge =
+        res.nudge.trim() ||
+        `Check in with ${requestedName} when you have a few minutes today.`;
+      setDailyNudge({
+        ...res,
+        nudge: safeNudge,
+      });
+      if (!res.cache_hit && !res.fallback) {
+        onDataChangedRef.current();
+      }
+    } catch (err) {
+      if (activeProfileIdRef.current !== requestedProfileId) return;
+      setDailyNudge(
+        makePlainFallbackNudge(
+          requestedProfileId,
+          requestedName,
+          localDate,
+          err instanceof ApiError ? err.message : "Could not refresh nudge."
+        )
+      );
+    } finally {
+      if (activeProfileIdRef.current === requestedProfileId) {
+        setNudgeRefreshing(false);
+      }
+    }
+  };
+
+  const handleLogCall = async () => {
+    if (loggingCall) return;
+    setLoggingCall(true);
+    setCallLogNotice(null);
+    try {
+      const res = await createCallLog({
+        profile_id: profile.id,
+        local_date: getLocalDateIso(),
+        tz: getBrowserTimeZone(),
+      });
+      setCallLogs((prev) => [res.call_log, ...prev]);
+      setProgress(res.progress);
+      setServerLastCallAt(res.call_log.called_at);
+      onLastCallUpdated(profile.id, res.call_log.called_at);
+      setCallLogNotice({
+        tone: "success",
+        text: `Call logged with ${profile.display_name}. Goal streak is now ${res.progress.streak.current}.`,
+        undoCallLogId: res.call_log.id,
+      });
+    } catch (err) {
+      setCallLogNotice({
+        tone: "error",
+        text:
+          err instanceof ApiError
+            ? err.message
+            : "Could not log call. Retry.",
+      });
+    } finally {
+      setLoggingCall(false);
+    }
+  };
+
+  const handleUndoCallLog = async (callLogId: string) => {
+    if (undoingCallLogId) return;
+    setUndoingCallLogId(callLogId);
+    setCallLogNotice(null);
+    try {
+      const res = await deleteCallLog(callLogId, getBrowserTimeZone());
+      setCallLogs((prev) => prev.filter((entry) => entry.id !== callLogId));
+      setProgress(res.progress);
+      setServerLastCallAt(res.last_call_at);
+      onLastCallUpdated(profile.id, res.last_call_at ?? "");
+      setCallLogNotice({
+        tone: "success",
+        text: `Call log undone. Goal streak is now ${res.progress.streak.current}.`,
+        undoCallLogId: null,
+      });
+    } catch (err) {
+      setCallLogNotice({
+        tone: "error",
+        text:
+          err instanceof ApiError
+            ? err.message
+            : "Could not undo call log. Retry.",
+      });
+    } finally {
+      setUndoingCallLogId(null);
+    }
+  };
+
+  const handleCreateStory = async (payload: {
+    question: string;
+    answer: string;
+    story_date: string;
+  }) => {
+    const res = await createStory({
+      profile_id: profile.id,
+      question: payload.question,
+      answer: payload.answer,
+      story_date: payload.story_date,
+      tz: getBrowserTimeZone(),
+    });
+    setStories((prev) => [res.story, ...prev]);
+    setProgress(res.progress);
+  };
+
+  const handleUpdateStory = async (
+    storyId: string,
+    payload: { question: string; answer: string; story_date: string }
+  ) => {
+    const updated = await updateStory(storyId, payload);
+    setStories((prev) =>
+      prev.map((row) => (row.id === updated.id ? updated : row))
+    );
+  };
+
+  const handleDeleteStory = async (storyId: string) => {
+    const res = await deleteStory(storyId, getBrowserTimeZone());
+    setStories((prev) => prev.filter((row) => row.id !== storyId));
+    setProgress(res.progress);
+  };
 
   const refreshItemsAndNotes = async () => {
     const [notes, items] = await Promise.all([
@@ -1055,6 +1327,7 @@ export function HomeView({
       setOpenItems((prev) =>
         prev.map((row) => (row.id === updated.id ? updated : row))
       );
+      void refreshProgress();
       onDataChanged();
     } catch (err) {
       setItemError(
@@ -1186,12 +1459,15 @@ export function HomeView({
     created_items: OpenItem[];
     debrief: Debrief;
   }) => {
-    const [items, list] = await Promise.all([
+    const [items, list, progressRes] = await Promise.all([
       getOpenItems(profile.id),
       getDebriefs(profile.id),
+      getProgress(profile.id, getBrowserTimeZone()),
     ]);
     setOpenItems(items);
     setDebriefs(list);
+    setProgress(progressRes);
+    setServerLastCallAt(result.debrief.created_at);
     onLastCallUpdated(profile.id, result.debrief.created_at);
     onDataChanged();
     const resolvedCount = result.resolved_item_ids.length;
@@ -1338,11 +1614,13 @@ export function HomeView({
   }, [loadingData, onConsumedSharedNote, sharedNoteText]);
 
   const memoryCount = profile.memory_count ?? profile.memory_snippets.length;
-  const daysSinceLastCall = useMemo(() => getDaysSince(latestCallAt), [latestCallAt]);
+  const daysSinceLastCall = effectiveDaysSinceCall;
   const showOverdueNudge =
     !loadingData &&
     openCount > 0 &&
-    (daysSinceLastCall === null || daysSinceLastCall >= 5);
+    (progress
+      ? progress.streak.is_overdue || daysSinceLastCall === null
+      : daysSinceLastCall === null || daysSinceLastCall >= goalDays + 1);
   const telHref = profile.phone_number
     ? `tel:${profile.phone_number.replace(/[^\d+]/g, "")}`
     : "";
@@ -1519,9 +1797,32 @@ export function HomeView({
             </div>
 
             <p className="kolam-progress-caption m0">
-              {callsThisWeek}/{WEEKLY_CALL_TARGET} calls this week
+              Goal: every {goalDays} {goalDays === 1 ? "day" : "days"} ·{" "}
+              {streakCurrent} goal streak
             </p>
           </div>
+        </div>
+
+        <div className="pb-banner-actions">
+          <button
+            type="button"
+            className="pb-btn pb-btn-green pb-btn-shadow"
+            disabled={loadingData || loggingCall}
+            aria-busy={loggingCall}
+            onClick={handleLogCall}
+          >
+            {loggingCall ? (
+              <Loader2
+                size={18}
+                strokeWidth={2}
+                className="spinner"
+                aria-hidden="true"
+              />
+            ) : (
+              <Phone size={18} strokeWidth={2.25} aria-hidden="true" />
+            )}
+            <span>{loggingCall ? "Logging…" : "Log call"}</span>
+          </button>
         </div>
 
         <div className="pb-kolam-banner-slot" aria-hidden="true">
@@ -1536,45 +1837,66 @@ export function HomeView({
         </div>
       </section>
 
-      {showOverdueNudge ? (
-        <div
-          className="row-between"
-          role="note"
-          style={{
-            flexWrap: "wrap",
-            gap: "var(--space-2)",
-            padding: "var(--space-2) var(--space-4)",
-            backgroundColor: "var(--color-surface-elevated)",
-            border: "var(--border-width) solid var(--color-border)",
-            borderRadius: "var(--radius-sm)",
-          }}
-        >
-          <span
-            className="type-body-medium"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "var(--space-2)",
-            }}
+      <div aria-live="polite">
+        {callLogNotice ? (
+          <div
+            className={`call-log-notice${
+              callLogNotice.tone === "error" ? " call-log-notice-error" : ""
+            }`}
+            role={callLogNotice.tone === "error" ? "alert" : "status"}
           >
-            <Clock size={18} strokeWidth={2} aria-hidden="true" />
-            <span>
-              {daysSinceLastCall === null
-                ? `No calls logged with ${profile.display_name} yet (${openCount} open ${openCount === 1 ? "item" : "items"} waiting).`
-                : `${daysSinceLastCall} days since your last call with ${profile.display_name} (${openCount} open ${openCount === 1 ? "item" : "items"} waiting).`}
-            </span>
-          </span>
-          {onOpenReminders ? (
-            <button
-              type="button"
-              className="pb-btn pb-btn-white"
-              onClick={onOpenReminders}
-            >
-              <span>Set reminder</span>
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+            <span className="type-body-medium">{callLogNotice.text}</span>
+            <div className="row-wrap" style={{ gap: "var(--space-2)" }}>
+              {callLogNotice.undoCallLogId ? (
+                <button
+                  type="button"
+                  className="pb-btn pb-btn-white pb-btn-shadow"
+                  disabled={undoingCallLogId === callLogNotice.undoCallLogId}
+                  aria-busy={undoingCallLogId === callLogNotice.undoCallLogId}
+                  onClick={() =>
+                    handleUndoCallLog(callLogNotice.undoCallLogId as string)
+                  }
+                >
+                  {undoingCallLogId === callLogNotice.undoCallLogId ? (
+                    <Loader2
+                      size={18}
+                      strokeWidth={2}
+                      className="spinner"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Undo2 size={18} strokeWidth={2} aria-hidden="true" />
+                  )}
+                  <span>Undo</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="pb-btn pb-btn-white pb-btn-shadow"
+                aria-label="Dismiss call log notice"
+                onClick={() => setCallLogNotice(null)}
+              >
+                <X size={18} strokeWidth={2} aria-hidden="true" />
+                <span>Dismiss</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+
+      <DailyNudgeStrip
+        profileName={profile.display_name}
+        htmlLang={htmlLang}
+        isIndic={isIndic}
+        nudge={dailyNudge}
+        loading={nudgeLoading}
+        refreshing={nudgeRefreshing}
+        daysSinceCall={daysSinceLastCall}
+        openCount={openCount}
+        isOverdue={showOverdueNudge}
+        onRefresh={handleRefreshNudge}
+        onOpenReminders={onOpenReminders}
+      />
 
       {loadError ? (
         <Banner tone="error" title="Could not load workspace">
@@ -2596,12 +2918,66 @@ export function HomeView({
                   })}
                 </ul>
               )}
+
+              <div className="stack-2" style={{ paddingTop: "var(--space-4)" }}>
+                <h3 className="type-title-medium m0 pb-section-rule">
+                  Recent call logs
+                </h3>
+                {loadingData ? (
+                  <ListSkeleton rows={1} />
+                ) : callLogs.length === 0 ? (
+                  <p className="type-body-medium m0 muted">
+                    Use Log call in the banner to record a call without AI cost.
+                  </p>
+                ) : (
+                  <ul className="hairline-list">
+                    {callLogs.slice(0, 10).map((log) => (
+                      <li
+                        key={log.id}
+                        className="hairline-row row-between"
+                        style={{ gap: "var(--space-2)" }}
+                      >
+                        <div className="stack-1" style={{ minWidth: 0 }}>
+                          <span className="type-body-medium mono-data">
+                            {formatDateTime(log.called_at)}
+                          </span>
+                          <span className="type-body-small muted">
+                            {log.note
+                              ? log.note
+                              : `Manual log (${log.local_date || "local date"})`}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="pb-btn pb-btn-white pb-btn-shadow"
+                          disabled={undoingCallLogId === log.id}
+                          aria-busy={undoingCallLogId === log.id}
+                          aria-label={`Undo call log from ${formatDateTime(log.called_at)}`}
+                          onClick={() => handleUndoCallLog(log.id)}
+                        >
+                          {undoingCallLogId === log.id ? (
+                            <Loader2
+                              size={18}
+                              strokeWidth={2}
+                              className="spinner"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Undo2 size={18} strokeWidth={2} aria-hidden="true" />
+                          )}
+                          <span>Undo</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Monthly Summary & 12-Week Kolam Heatmap */}
+      {/* Monthly Summary & N-Day Call Cadence */}
       {!loadingData ? (
         <div className="pb-debrief-grid">
           <MonthlySummaryCard
@@ -2611,14 +2987,33 @@ export function HomeView({
             callsCount={monthlySummary.callsCount}
             resolvedCount={monthlySummary.resolvedCount}
             nextCallLabel={monthlySummary.nextCallLabel}
-            streakWeeks={callStreak.weeks}
+            streakCurrent={streakCurrent}
+            streakBest={streakBest}
+            goalDays={goalDays}
           />
-          <WeeklyKolamHeatmap
-            weeks={heatmapWeeks}
+          <CallCadenceView
+            callDates={progress?.streak.call_dates ?? []}
+            todayIso={progress?.today ?? getLocalDateIso()}
+            goalDays={goalDays}
+            nextDueDate={progress?.streak.next_due_date ?? null}
+            isOverdue={progress?.streak.is_overdue ?? false}
+            uniqueCallDays={progress?.streak.unique_call_days ?? 0}
+            totalCalls={progress?.streak.total_calls ?? 0}
             profileName={profile.display_name}
           />
         </div>
       ) : null}
+
+      {/* Family Stories (Separate Keepsake Section) */}
+      <StoriesSection
+        profileName={profile.display_name}
+        htmlLang={htmlLang}
+        stories={stories}
+        loading={loadingData}
+        onCreateStory={handleCreateStory}
+        onUpdateStory={handleUpdateStory}
+        onDeleteStory={handleDeleteStory}
+      />
 
       {/* Mobile Sticky Thumb-Zone Mic Dock (<640px) */}
       {showMobileRecordDock ? (

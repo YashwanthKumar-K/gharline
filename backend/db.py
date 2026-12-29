@@ -11,7 +11,7 @@ from typing import Iterator
 from backend.config import REPO_ROOT, get_settings
 
 DEFAULT_PROFILE_ID = "00000000-0000-4000-8000-000000000001"
-CURRENT_SCHEMA_VERSION = 6
+CURRENT_SCHEMA_VERSION = 8
 
 
 def utc_now_iso() -> str:
@@ -323,6 +323,83 @@ def _apply_v6(conn: sqlite3.Connection) -> None:
     )
 
 
+_V7_DDL = """
+CREATE TABLE IF NOT EXISTS call_logs (
+    id          TEXT PRIMARY KEY,
+    profile_id  TEXT NOT NULL REFERENCES family_profiles(id) ON DELETE CASCADE,
+    called_at   TEXT NOT NULL,
+    local_date  TEXT NOT NULL,
+    note        TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_call_logs_profile
+    ON call_logs(profile_id, called_at DESC);
+
+CREATE TABLE IF NOT EXISTS stories (
+    id          TEXT PRIMARY KEY,
+    profile_id  TEXT NOT NULL REFERENCES family_profiles(id) ON DELETE CASCADE,
+    question    TEXT NOT NULL,
+    answer      TEXT NOT NULL,
+    story_date  TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_stories_profile
+    ON stories(profile_id, story_date DESC, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS earned_badges (
+    badge_id   TEXT PRIMARY KEY,
+    earned_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS daily_nudges (
+    profile_id  TEXT NOT NULL REFERENCES family_profiles(id) ON DELETE CASCADE,
+    nudge_date  TEXT NOT NULL,
+    nudge       TEXT NOT NULL,
+    opener      TEXT NOT NULL,
+    model_id    TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    PRIMARY KEY (profile_id, nudge_date)
+);
+"""
+
+
+def _apply_v7(conn: sqlite3.Connection) -> None:
+    existing_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(family_profiles)").fetchall()
+    }
+    if "call_goal_days" not in existing_cols:
+        conn.execute(
+            "ALTER TABLE family_profiles ADD COLUMN call_goal_days "
+            "INTEGER NOT NULL DEFAULT 2 CHECK (call_goal_days BETWEEN 1 AND 30)"
+        )
+    conn.executescript(_V7_DDL)
+    now = utc_now_iso()
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+        (7, now),
+    )
+
+
+_V8_DDL = """
+CREATE TABLE IF NOT EXISTS profile_comments (
+    comment_date TEXT PRIMARY KEY,
+    comment      TEXT NOT NULL,
+    model_id     TEXT NOT NULL,
+    created_at   TEXT NOT NULL
+);
+"""
+
+
+def _apply_v8(conn: sqlite3.Connection) -> None:
+    conn.executescript(_V8_DDL)
+    now = utc_now_iso()
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+        (8, now),
+    )
+
+
 def _seed_default_profile(conn: sqlite3.Connection) -> None:
     row = conn.execute("SELECT id FROM family_profiles LIMIT 1").fetchone()
     if row is not None:
@@ -385,6 +462,12 @@ def init_db(db_path: Path | str | None = None) -> int:
             conn.commit()
         if version < 6:
             _apply_v6(conn)
+            conn.commit()
+        if version < 7:
+            _apply_v7(conn)
+            conn.commit()
+        if version < 8:
+            _apply_v8(conn)
             conn.commit()
         _seed_default_profile(conn)
         conn.commit()

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AudioLines, Bell, FileText, Moon, PhoneCall, Plus, Sun, Users } from "lucide-react";
+import { AudioLines, Bell, FileText, Moon, PhoneCall, Plus, Sun, User, Users } from "lucide-react";
 import {
   ApiError,
   fetchLanguages,
@@ -29,10 +29,11 @@ import type {
 import { CallsView } from "./views/CallsView";
 import { DocsView } from "./views/DocsView";
 import { HomeView } from "./views/HomeView";
+import { ProfileView } from "./views/ProfileView";
 import { ProfilesView } from "./views/ProfilesView";
 import { RemindersView } from "./views/RemindersView";
 
-type PrimaryView = "desk" | "family" | "calls" | "bills" | "reminders";
+type PrimaryView = "desk" | "family" | "calls" | "bills" | "reminders" | "profile";
 type ThemePref = "light" | "dark";
 type AppRoute =
   | { kind: "app"; view: PrimaryView }
@@ -54,6 +55,7 @@ const VIEW_PATHS: Record<PrimaryView, string> = {
   calls: "/calls",
   bills: "/bills",
   reminders: "/reminders",
+  profile: "/profile",
 };
 
 function normalizePathname(raw: string): string {
@@ -68,6 +70,7 @@ function parseRoute(pathname: string): AppRoute {
   if (norm === "/calls") return { kind: "app", view: "calls" };
   if (norm === "/bills") return { kind: "app", view: "bills" };
   if (norm === "/reminders") return { kind: "app", view: "reminders" };
+  if (norm === "/profile") return { kind: "app", view: "profile" };
   if (norm === "/privacy") return { kind: "privacy" };
   if (norm === "/terms") return { kind: "terms" };
   return { kind: "not-found" };
@@ -644,6 +647,17 @@ export function App() {
           <div className="header-right">
             <button
               type="button"
+              className={`header-profile-btn${route.kind === "app" && activeView === "profile" ? " header-profile-btn-active" : ""}`}
+              aria-current={route.kind === "app" && activeView === "profile" ? "page" : undefined}
+              aria-label="Profile"
+              onClick={() => navigateToView("profile")}
+            >
+              <User size={18} strokeWidth={2.25} aria-hidden="true" />
+              <span className="header-profile-label">Profile</span>
+            </button>
+
+            <button
+              type="button"
               className="header-theme-btn"
               onClick={toggleTheme}
               aria-label={themeToggleAria}
@@ -816,6 +830,14 @@ export function App() {
                     onConsumedSharedDoc={() => setSharedDocFile(null)}
                     onSelectProfile={(id) => setActiveProfileId(id)}
                     onOpenFamily={handleOpenAddFirstMember}
+                    onDataChanged={handleDeskDataChanged}
+                  />
+                ) : activeView === "profile" ? (
+                  <ProfileView
+                    profiles={profiles}
+                    activeProfileId={activeProfile?.id ?? null}
+                    onSelectProfile={(id) => setActiveProfileId(id)}
+                    onOpenDesk={() => navigateToView("desk")}
                     onDataChanged={handleDeskDataChanged}
                   />
                 ) : activeView === "reminders" ? (

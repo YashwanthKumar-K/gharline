@@ -98,6 +98,7 @@ export function ProfilesView({
   const nameId = useId();
   const relationshipId = useId();
   const phoneId = useId();
+  const callGoalDaysId = useId();
   const languageId = useId();
   const speakerId = useId();
   const memoryInputId = useId();
@@ -113,6 +114,7 @@ export function ProfilesView({
   const [draftName, setDraftName] = useState("");
   const [draftRelationship, setDraftRelationship] = useState("");
   const [draftPhone, setDraftPhone] = useState("");
+  const [draftCallGoalDays, setDraftCallGoalDays] = useState("2");
   const [draftLanguage, setDraftLanguage] = useState("te-IN");
   const [draftTone, setDraftTone] = useState<TonePref>("warm_respectful");
   const [draftSpeaker, setDraftSpeaker] = useState("");
@@ -178,6 +180,7 @@ export function ProfilesView({
     setDraftName("");
     setDraftRelationship("");
     setDraftPhone("");
+    setDraftCallGoalDays("2");
     setDraftLanguage(defaultLang);
     setDraftTone("warm_respectful");
     setDraftSpeaker(defaultLangObj?.default_speaker ?? "");
@@ -211,6 +214,7 @@ export function ProfilesView({
     setDraftName(selectedProfile.display_name);
     setDraftRelationship(selectedProfile.relationship || "");
     setDraftPhone(selectedProfile.phone_number || "");
+    setDraftCallGoalDays(String(selectedProfile.call_goal_days ?? 2));
     setDraftLanguage(selectedProfile.language_code);
     setDraftTone(normalizeTone(selectedProfile.tone_pref));
     setDraftSpeaker(selectedProfile.preferred_speaker || "");
@@ -318,11 +322,13 @@ export function ProfilesView({
       draftName !== selectedProfile.display_name ||
       draftRelationship !== (selectedProfile.relationship || "") ||
       draftPhone !== (selectedProfile.phone_number || "") ||
+      draftCallGoalDays !== String(selectedProfile.call_goal_days ?? 2) ||
       draftLanguage !== selectedProfile.language_code ||
       draftTone !== normalizeTone(selectedProfile.tone_pref) ||
       draftSpeaker !== (selectedProfile.preferred_speaker || "")
     );
   }, [
+    draftCallGoalDays,
     draftLanguage,
     draftName,
     draftPhone,
@@ -344,6 +350,15 @@ export function ProfilesView({
       return;
     }
 
+    const parsedGoal = Number.parseInt(draftCallGoalDays.trim(), 10);
+    if (!Number.isInteger(parsedGoal) || parsedGoal < 1 || parsedGoal > 30) {
+      setFormNotice({
+        tone: "error",
+        text: "Enter a call goal between 1 and 30 days.",
+      });
+      return;
+    }
+
     setSaving(true);
     setFormNotice(null);
     try {
@@ -352,6 +367,7 @@ export function ProfilesView({
           display_name: displayName,
           relationship: draftRelationship.trim(),
           phone_number: draftPhone.trim(),
+          call_goal_days: parsedGoal,
           language_code: draftLanguage,
           tone_pref: draftTone,
           preferred_speaker: draftSpeaker || undefined,
@@ -362,6 +378,7 @@ export function ProfilesView({
         setDraftName(created.display_name);
         setDraftRelationship(created.relationship || "");
         setDraftPhone(created.phone_number || "");
+        setDraftCallGoalDays(String(created.call_goal_days ?? parsedGoal));
         setDraftLanguage(created.language_code);
         setDraftTone(normalizeTone(created.tone_pref));
         setDraftSpeaker(created.preferred_speaker || "");
@@ -374,6 +391,7 @@ export function ProfilesView({
           display_name: displayName,
           relationship: draftRelationship.trim(),
           phone_number: draftPhone.trim(),
+          call_goal_days: parsedGoal,
           language_code: draftLanguage,
           tone_pref: draftTone,
           preferred_speaker: draftSpeaker || undefined,
@@ -382,6 +400,7 @@ export function ProfilesView({
         setDraftName(updated.display_name);
         setDraftRelationship(updated.relationship || "");
         setDraftPhone(updated.phone_number || "");
+        setDraftCallGoalDays(String(updated.call_goal_days ?? parsedGoal));
         setDraftLanguage(updated.language_code);
         setDraftTone(normalizeTone(updated.tone_pref));
         setDraftSpeaker(updated.preferred_speaker || "");
@@ -771,6 +790,28 @@ export function ProfilesView({
                 />
                 <p className="type-body-small m0 muted">
                   Stored locally to show a quick Call link on the Call desk and Family card.
+                </p>
+              </div>
+
+              <div className="stack-2">
+                <label htmlFor={callGoalDaysId} className="type-label-medium">
+                  Call goal (every N days)
+                </label>
+                <input
+                  id={callGoalDaysId}
+                  type="number"
+                  min={1}
+                  max={30}
+                  step={1}
+                  inputMode="numeric"
+                  className="m3-input mono-data"
+                  value={draftCallGoalDays}
+                  onChange={(e) => setDraftCallGoalDays(e.target.value)}
+                  disabled={saving}
+                  required
+                />
+                <p className="type-body-small m0 muted">
+                  Calling within this many days keeps the goal streak alive (default 2 days, range 1 to 30).
                 </p>
               </div>
 

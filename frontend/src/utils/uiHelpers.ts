@@ -1,8 +1,8 @@
-export interface HeatmapWeek {
-  weekStartIso: string;
+export interface CadenceDay {
+  dateIso: string;
   label: string;
-  count: number;
-  hasDebrief: boolean;
+  called: boolean;
+  isToday: boolean;
 }
 
 export async function copyText(text: string): Promise<boolean> {
@@ -55,17 +55,6 @@ export async function shareOrCopy(
   return copied ? "copied" : "failed";
 }
 
-function getLocalDayStart(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-function getMondayStart(date: Date): Date {
-  const local = getLocalDayStart(date);
-  const diffToMonday = (local.getDay() + 6) % 7;
-  local.setDate(local.getDate() - diffToMonday);
-  return local;
-}
-
 function toIsoDate(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, "0");
@@ -73,74 +62,60 @@ function toIsoDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-export function computeCallStreak(
-  dates: Array<string | null | undefined>
-): { weeks: number; isMilestone: boolean } {
-  const weekSet = new Set<string>();
-  for (const raw of dates) {
-    if (!raw) continue;
-    const d = new Date(raw);
-    if (Number.isNaN(d.getTime())) continue;
-    weekSet.add(toIsoDate(getMondayStart(d)));
-  }
-
-  if (weekSet.size === 0) {
-    return { weeks: 0, isMilestone: false };
-  }
-
-  const cursor = getMondayStart(new Date());
-  // Allow streak to stay alive if last week had a call and this week hasn't yet.
-  if (!weekSet.has(toIsoDate(cursor))) {
-    cursor.setDate(cursor.getDate() - 7);
-    if (!weekSet.has(toIsoDate(cursor))) {
-      return { weeks: 0, isMilestone: false };
-    }
-  }
-
-  let weeks = 0;
-  while (weekSet.has(toIsoDate(cursor))) {
-    weeks += 1;
-    cursor.setDate(cursor.getDate() - 7);
-  }
-
-  return {
-    weeks,
-    isMilestone: weeks === 4 || weeks === 8 || weeks === 12,
-  };
+function parseIsoDateLocal(isoDate: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const parsed = new Date(year, month, day);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-export function computeWeeklyHeatmap(
-  dates: Array<string | null | undefined>,
-  totalWeeks = 12
-): HeatmapWeek[] {
-  const countByWeek = new Map<string, number>();
-  for (const raw of dates) {
-    if (!raw) continue;
-    const d = new Date(raw);
-    if (Number.isNaN(d.getTime())) continue;
-    const key = toIsoDate(getMondayStart(d));
-    countByWeek.set(key, (countByWeek.get(key) ?? 0) + 1);
-  }
+export function formatLocalDateLabel(isoDate: string | null | undefined): string {
+  if (!isoDate) return "";
+  const parsed = parseIsoDateLocal(isoDate);
+  if (!parsed) return isoDate;
+  return new Intl.DateTimeFormat("en-IN", {
+    day: "numeric",
+    month: "short",
+  }).format(parsed);
+}
 
-  const currentMonday = getMondayStart(new Date());
-  const weeks: HeatmapWeek[] = [];
-  const safeTotal = Math.max(1, Math.min(52, Math.floor(totalWeeks)));
-  const fmt = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" });
+export function buildCallCadenceDays(
+  callDates: string[],
+  todayIso: string,
+  totalDays = 28
+): CadenceDay[] {
+  const calledSet = new Set(
+    callDates.map((entry) => entry.trim()).filter(Boolean)
+  );
+  const endDate = parseIsoDateLocal(todayIso) ?? new Date();
+  const anchor = new Date(
+    endDate.getFullYear(),
+    endDate.getMonth(),
+    endDate.getDate()
+  );
+  const anchorIso = toIsoDate(anchor);
+  const safeTotal = Math.max(7, Math.min(60, Math.floor(totalDays)));
+  const fmt = new Intl.DateTimeFormat("en-IN", {
+    day: "numeric",
+    month: "short",
+  });
 
+  const days: CadenceDay[] = [];
   for (let i = safeTotal - 1; i >= 0; i -= 1) {
-    const start = new Date(currentMonday.getTime());
-    start.setDate(currentMonday.getDate() - i * 7);
-    const key = toIsoDate(start);
-    const count = countByWeek.get(key) ?? 0;
-    weeks.push({
-      weekStartIso: key,
-      label: fmt.format(start),
-      count,
-      hasDebrief: count > 0,
+    const cursor = new Date(anchor.getTime());
+    cursor.setDate(anchor.getDate() - i);
+    const dateIso = toIsoDate(cursor);
+    days.push({
+      dateIso,
+      label: fmt.format(cursor),
+      called: calledSet.has(dateIso),
+      isToday: dateIso === anchorIso,
     });
   }
-
-  return weeks;
+  return days;
 }
 
 export function notifyFirstGenerationSuccess(): void {

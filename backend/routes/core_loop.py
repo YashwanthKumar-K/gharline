@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -31,6 +32,16 @@ from backend.media import (
     MediaValidationError,
     normalize_to_wav_16k,
     validate_rest_audio,
+)
+from backend.progress import (
+    DEFAULT_TIMEZONE,
+    compute_progress,
+    local_date_for_timestamp,
+    parse_iso_datetime,
+    recompute_profile_last_call_at,
+    require_iso_datetime,
+    require_local_date,
+    resolve_progress_tz,
 )
 from backend.routes.health import SAFE_BETA_LABEL
 from backend.routes.profiles import resolve_profile
@@ -944,6 +955,12 @@ def patch_open_item(
         (title_en, title_te, item_kind, new_status, due_hint, resolved_at, item_id),
     )
     conn.commit()
+    moved_away_from_resolved = existing["status"] == "resolved" and new_status != "resolved"
+    compute_progress(
+        conn,
+        profile_id=existing["profile_id"],
+        prune_unearned=moved_away_from_resolved,
+    )
     row = conn.execute(
         """
         SELECT oi.*, fp.language_code AS profile_language_code
@@ -1634,6 +1651,7 @@ async def create_debrief(
             (now, now, profile["id"]),
         )
 
+    compute_progress(conn, profile_id=profile["id"], prune_unearned=False)
     debrief_row = conn.execute(
         "SELECT * FROM debriefs WHERE id = ?", (debrief_id,)
     ).fetchone()
@@ -1671,3 +1689,315 @@ def list_debriefs(
             """
         ).fetchall()
     return [_serialize_debrief(row) for row in rows]
+
+
+def _serialize_call_log(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "profile_id": row["profile_id"],
+        "called_at": row["called_at"],
+        "local_date": row["local_date"],
+        "note": row["note"],
+        "created_at": row["created_at"],
+    }
+
+
+def _serialize_story(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "profile_id": row["profile_id"],
+        "question": row["question"],
+        "answer": row["answer"],
+        "story_date": row["story_date"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+class CallLogCreateRequest(BaseModel):
+    profile_id: str | None = None
+    called_at: str | None = None
+    local_date: str | None = None
+    tz: str | None = None
+    note: str = Field(default="", max_length=400)
+
+
+class StoryCreateRequest(BaseModel):
+    profile_id: str | None = None
+    question: str = Field(min_length=1, max_length=400)
+    answer: str = Field(min_length=1, max_length=2000)
+    story_date: str | None = None
+    tz: str | None = None
+
+
+class StoryPatchRequest(BaseModel):
+    question: str | None = Field(default=None, min_length=1, max_length=400)
+    answer: str | None = Field(default=None, min_length=1, max_length=2000)
+    story_date: str | None = None
+
+
+@router.post("/call-logs", status_code=status.HTTP_201_CREATED)
+def create_call_log(
+    body: CallLogCreateRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """Log a free manual call (zero AI cost), update last_call_at, and return updated progress."""
+    profile = resolve_profile(conn, body.profile_id)
+    tz_info, tz_name = resolve_progress_tz(body.tz)
+
+    now = utc_now_iso()
+    called_at = require_iso_datetime(body.called_at) if body.called_at and body.called_at.strip() else now
+    if body.local_date is not None and body.local_date.strip():
+        local_date = require_local_date(body.local_date, field_name="local_date")
+    else:
+        derived = local_date_for_timestamp(called_at, tz_info)
+        if derived is None:
+            raise ValueError("called_at must be a valid ISO-8601 date and time.")
+        local_date = derived.isoformat()
+
+    note = (body.note or "").strip()
+    if len(note) > 400:
+        raise ValueError("note must be 400 characters or fewer.")
+
+    call_log_id = str(uuid.uuid4())
+    existing_last_dt = parse_iso_datetime(profile["last_call_at"])
+    new_called_dt = parse_iso_datetime(called_at)
+
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO call_logs (id, profile_id, called_at, local_date, note, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (call_log_id, profile["id"], called_at, local_date, note, now),
+        )
+        if existing_last_dt is None or (new_called_dt is not None and new_called_dt > existing_last_dt):
+            conn.execute(
+                "UPDATE family_profiles SET last_call_at = ?, updated_at = ? WHERE id = ?",
+                (called_at, now, profile["id"]),
+            )
+
+    row = conn.execute("SELECT * FROM call_logs WHERE id = ?", (call_log_id,)).fetchone()
+    progress = compute_progress(
+        conn, profile_id=profile["id"], tz_name=tz_name, prune_unearned=False
+    )
+    return {
+        "call_log": _serialize_call_log(row),
+        "progress": progress,
+    }
+
+
+@router.get("/call-logs")
+def list_call_logs(
+    profile_id: str | None = Query(default=None),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """List manual call logs newest-first, optionally scoped to a profile."""
+    if profile_id:
+        rows = conn.execute(
+            "SELECT * FROM call_logs WHERE profile_id = ? ORDER BY called_at DESC, rowid DESC",
+            (profile_id,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM call_logs ORDER BY called_at DESC, rowid DESC"
+        ).fetchall()
+    return [_serialize_call_log(row) for row in rows]
+
+
+@router.delete("/call-logs/{call_log_id}")
+def delete_call_log(
+    call_log_id: str,
+    tz: str = Query(default=DEFAULT_TIMEZONE),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete a call log, recompute last_call_at, and prune unearned badges."""
+    existing = conn.execute(
+        "SELECT id, profile_id FROM call_logs WHERE id = ?", (call_log_id,)
+    ).fetchone()
+    if existing is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Call log not found.",
+        )
+
+    profile_id = str(existing["profile_id"])
+    _, tz_name = resolve_progress_tz(tz)
+
+    with conn:
+        conn.execute("DELETE FROM call_logs WHERE id = ?", (call_log_id,))
+        new_last_call_at = recompute_profile_last_call_at(conn, profile_id, commit=False)
+
+    progress = compute_progress(
+        conn, profile_id=profile_id, tz_name=tz_name, prune_unearned=True
+    )
+    return {
+        "deleted": True,
+        "id": call_log_id,
+        "last_call_at": new_last_call_at,
+        "progress": progress,
+    }
+
+
+@router.get("/stories")
+def list_stories(
+    profile_id: str | None = Query(default=None),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """List saved family stories newest story_date then created_at first."""
+    if profile_id:
+        rows = conn.execute(
+            """
+            SELECT * FROM stories
+            WHERE profile_id = ?
+            ORDER BY story_date DESC, created_at DESC, rowid DESC
+            """,
+            (profile_id,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM stories ORDER BY story_date DESC, created_at DESC, rowid DESC"
+        ).fetchall()
+    return [_serialize_story(row) for row in rows]
+
+
+@router.post("/stories", status_code=status.HTTP_201_CREATED)
+def create_story(
+    body: StoryCreateRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """Save a keepsake family story (separate from profile memory snippets)."""
+    profile = resolve_profile(conn, body.profile_id)
+    tz_info, tz_name = resolve_progress_tz(body.tz)
+
+    question = (body.question or "").strip()
+    answer = (body.answer or "").strip()
+    if not question:
+        raise ValueError("question must not be empty.")
+    if not answer:
+        raise ValueError("answer must not be empty.")
+
+    if body.story_date is not None and body.story_date.strip():
+        story_date = require_local_date(body.story_date, field_name="story_date")
+    else:
+        story_date = datetime.now(timezone.utc).astimezone(tz_info).date().isoformat()
+
+    story_id = str(uuid.uuid4())
+    now = utc_now_iso()
+    conn.execute(
+        """
+        INSERT INTO stories (id, profile_id, question, answer, story_date, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (story_id, profile["id"], question, answer, story_date, now, now),
+    )
+    conn.commit()
+    row = conn.execute("SELECT * FROM stories WHERE id = ?", (story_id,)).fetchone()
+    progress = compute_progress(
+        conn, profile_id=profile["id"], tz_name=tz_name, prune_unearned=False
+    )
+    return {
+        "story": _serialize_story(row),
+        "progress": progress,
+    }
+
+
+@router.patch("/stories/{story_id}")
+def patch_story(
+    story_id: str,
+    body: StoryPatchRequest,
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """Edit a saved family story's question, answer, or date."""
+    existing = conn.execute(
+        "SELECT * FROM stories WHERE id = ?", (story_id,)
+    ).fetchone()
+    if existing is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Story not found.",
+        )
+
+    updates = body.model_dump(exclude_unset=True)
+    if not updates:
+        return _serialize_story(existing)
+
+    question = existing["question"]
+    if "question" in updates:
+        cleaned_q = (updates["question"] or "").strip()
+        if not cleaned_q:
+            raise ValueError("question must not be empty.")
+        question = cleaned_q
+
+    answer = existing["answer"]
+    if "answer" in updates:
+        cleaned_a = (updates["answer"] or "").strip()
+        if not cleaned_a:
+            raise ValueError("answer must not be empty.")
+        answer = cleaned_a
+
+    story_date = existing["story_date"]
+    if "story_date" in updates:
+        if not updates["story_date"] or not str(updates["story_date"]).strip():
+            raise ValueError("story_date must be a valid YYYY-MM-DD date.")
+        story_date = require_local_date(str(updates["story_date"]), field_name="story_date")
+
+    now = utc_now_iso()
+    conn.execute(
+        """
+        UPDATE stories
+        SET question = ?, answer = ?, story_date = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (question, answer, story_date, now, story_id),
+    )
+    conn.commit()
+    row = conn.execute("SELECT * FROM stories WHERE id = ?", (story_id,)).fetchone()
+    return _serialize_story(row)
+
+
+@router.delete("/stories/{story_id}")
+def delete_story(
+    story_id: str,
+    tz: str = Query(default=DEFAULT_TIMEZONE),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete a saved family story and prune unearned badges."""
+    existing = conn.execute(
+        "SELECT id, profile_id FROM stories WHERE id = ?", (story_id,)
+    ).fetchone()
+    if existing is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Story not found.",
+        )
+
+    profile_id = str(existing["profile_id"])
+    _, tz_name = resolve_progress_tz(tz)
+    conn.execute("DELETE FROM stories WHERE id = ?", (story_id,))
+    conn.commit()
+    progress = compute_progress(
+        conn, profile_id=profile_id, tz_name=tz_name, prune_unearned=True
+    )
+    return {
+        "deleted": True,
+        "id": story_id,
+        "progress": progress,
+    }
+
+
+@router.get("/progress")
+def get_progress(
+    profile_id: str | None = Query(default=None),
+    tz: str = Query(default=DEFAULT_TIMEZONE),
+    conn: sqlite3.Connection = Depends(get_db),
+) -> dict[str, Any]:
+    """Return N-day call goal streak, household badges, and counts."""
+    target_profile_id: str | None = None
+    if profile_id and profile_id.strip():
+        profile = resolve_profile(conn, profile_id)
+        target_profile_id = str(profile["id"])
+    _, tz_name = resolve_progress_tz(tz)
+    return compute_progress(
+        conn, profile_id=target_profile_id, tz_name=tz_name, prune_unearned=False
+    )
