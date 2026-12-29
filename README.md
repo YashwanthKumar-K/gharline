@@ -4,6 +4,32 @@ GharLine is a multilingual family coordination workspace built on Sarvam APIs to
 
 **Live demo:** [https://gharline.onrender.com/](https://gharline.onrender.com/) *(shared sandbox on public models with rate limits and a spend cap. Use sample data only and never upload real private bills or calls).*
 
+## Preview
+
+*All screenshots and recordings below use 100% synthetic sample data (`Amma`, `Nanna`, `DEMO POWER CORP (SAMPLE)`, and zero real phone numbers or API keys).*
+
+![GharLine walkthrough: logging a call to extend the N-day goal streak, unlocking badges on Profile, and switching to pure OLED black glass Dark Mode](docs/assets/gharline-walkthrough.gif)
+
+| Call desk (Light) | Call desk (Dark OLED glass) |
+| --- | --- |
+| ![GharLine Call desk in Light Mode showing the Amma banner, N-day goal streak, Log call button, and daily nudge with Telugu opener](docs/assets/call-desk-light.png) | ![GharLine Call desk in Dark OLED glass Mode with the same synthetic Amma workspace](docs/assets/call-desk-dark.png) |
+
+| Caller Profile & Badges (Light) | Caller Profile & Badges (Dark) |
+| --- | --- |
+| ![GharLine Profile view in Light Mode showing household stats, cached daily note, 5 of 7 earned badges, and family calling goals](docs/assets/profile-view.png) | ![GharLine Profile view in Dark OLED glass Mode showing household stats, badges, and family calling goals](docs/assets/profile-dark.png) |
+
+| Family stories (separate keepsake) | Bill & notice explainer (synthetic sample) |
+| --- | --- |
+| ![GharLine Family stories section showing saved keepsake Q&A cards separate from call memories](docs/assets/stories-section.png) | ![GharLine Bills explainer showing synthetic DEMO POWER CORP electricity bill extracted fields, Telugu and English plain explanation, and read-aloud box](docs/assets/bills-explainer.png) |
+
+### Family stories & badge unlock flow
+
+![Adding a third family story live and unlocking the Story Keeper badge on Profile](docs/assets/stories-and-nudge.gif)
+
+### Mobile (390×844, Light & Dark)
+
+![GharLine mobile Call desk side-by-side in Light Mode and Dark OLED glass Mode with bottom navigation and thumb-zone mic dock](docs/assets/mobile-light-dark.png)
+
 ## Current Status: All 5 Layers Live
 
 1. **Layer 1 (Live):** Voice/text note -> open items -> call card read aloud (`bulbul:v4-flash` with disk caching) -> post-call debrief
@@ -211,6 +237,7 @@ If you keep an optional local `private_eval/leak_blocklist.txt` (gitignored, one
 - `frontend/`: React + TypeScript + Vite installable web app
 - `sample_data/bills/`: fabricated, watermarked sample PNGs for Document AI testing
 - `sample_data/audio/`: fabricated `bulbul:v4-flash` voice notes and 2-speaker call clip
+- `docs/assets/`: synthetic README screenshots and walkthrough GIFs (zero real PII)
 - `scripts/`: sample bill/audio generators, smoke checks, and `leak_scan.py`
 - `tests/`: deterministic test suites for migrations (`v1`–`v8`), Layers 1–5, phone contact, streak/stories/badges, daily nudge, profile comment, sample audio, demo guardrails, and security/launch checks
 - `Dockerfile` / `.dockerignore`: single-origin production image (Node build -> Python 3.11 + `ffmpeg`)
